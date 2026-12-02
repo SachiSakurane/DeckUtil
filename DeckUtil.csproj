@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <Import Project="build/Sts2Paths.props" />
+
+  <ItemGroup>
+    <Reference Include="sts2" HintPath="$(Sts2DataDir)/sts2.dll" Private="false" />
+    <None Update="DeckUtil.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="CheckSts2Reference" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(Sts2DataDir)/sts2.dll')"
+           Text="Slay the Spire 2 reference not found. Set Sts2GameDir to the Steam game folder or Sts2DataDir to the folder containing sts2.dll." />
+  </Target>
+
+  <Target Name="InstallMod" DependsOnTargets="Build">
+    <Error Condition="'$(Sts2ModsDir)' == ''"
+           Text="Set Sts2ModsDir to the game's mods directory, or Sts2GameDir to the Steam game folder." />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)/DeckUtil.json"
+          DestinationFolder="$(Sts2ModsDir)/DeckUtil" />
+  </Target>
+
+  <Target Name="PackMod" DependsOnTargets="Build">
+    <Error Condition="'$(Configuration)' != 'Release' or '$(DebugType)' != 'none'"
+           Text="PackMod requires a Release build with DebugType=none." />
+    <PropertyGroup>
+      <_ModPackageDir>$(IntermediateOutputPath)mod-package</_ModPackageDir>
+    </PropertyGroup>
+    <RemoveDir Directories="$(_ModPackageDir)" />
+    <Copy SourceFiles="$(TargetPath);$(MSBuildProjectDirectory)/DeckUtil.json;$(MSBuildProjectDirectory)/LICENSE"
+          DestinationFolder="$(_ModPackageDir)" />
+    <ZipDirectory SourceDirectory="$(_ModPackageDir)"
+                  DestinationFile="$(TargetDir)DeckUtil.zip"
+                  Overwrite="true" />
+  </Target>
+</Project>

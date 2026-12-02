@@ -1,0 +1,11 @@
+{
+  "id": "DeckUtil",
+  "name": "DeckUtil",
+  "author": "DeckUtil contributors",
+  "description": "Deck utilities for Slay the Spire 2.",
+  "version": "0.1.0",
+  "has_dll": true,
+  "has_pck": false,
+  "affects_gameplay": false,
+  "dependencies": []
+}
