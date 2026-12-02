@@ -1,10 +1,10 @@
 # DeckUtil
 
-Slay the Spire 2 用の Mod です。現在は読み込み時に `[DeckUtil] Initialized.` をログに出力します。
+Slay the Spire 2 用の Mod です。ラン中のデッキ画面では、ドロップダウンでソート項目を選び、隣の矢印ボタンで昇順と降順を切り替えられます。カードタイプ順やコスト順では、件数付きの見出しと横線の下に、グループごとのカードが新しい行から並びます。
 
 ## ビルド
 
-.NET 9 SDK と、Steam 版 Slay the Spire 2 のインストールが必要です。ゲームに同梱される `sts2.dll` を参照して、Windows・macOS・Linux 共通の DLL をビルドします。
+.NET 9 SDK と、Steam 版 Slay the Spire 2 のインストールが必要です。ゲームに同梱される `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` を参照して、Windows・macOS・Linux 共通の DLL をビルドします。
 
 ```sh
 dotnet build -c Release
