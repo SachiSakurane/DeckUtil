@@ -16,6 +16,7 @@
     <Reference Include="GodotSharp" HintPath="$(Sts2DataDir)/GodotSharp.dll" Private="false" />
     <Reference Include="sts2" HintPath="$(Sts2DataDir)/sts2.dll" Private="false" />
     <EmbeddedResource Include="assets/japanese-card-readings.json" LogicalName="DeckUtil.JapaneseCardReadings.json" />
+    <EmbeddedResource Include="assets/japanese-card-text-readings.json" LogicalName="DeckUtil.JapaneseCardTextReadings.json" />
     <None Update="DeckUtil.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

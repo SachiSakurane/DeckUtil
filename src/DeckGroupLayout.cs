@@ -6,34 +6,46 @@ namespace DeckUtil;
 
 internal sealed class DeckGroupLayout
 {
-    private const float SpaceAboveHeader = 8;
+    internal const float SpaceAboveHeader = 8;
     private const float HeaderHeight = 56;
 
-    internal readonly record struct Section(int Key, int Count, float Top);
+    internal readonly record struct Group(int Key, int Count, bool Collapsed);
+    internal readonly record struct Section(Group Group, float Top);
     internal readonly record struct Row(int FirstCard, int Count, float Top);
 
     private readonly int[] _rowByCard;
 
-    public DeckGroupLayout(IReadOnlyList<int> keys, int columns, Vector2 cardSize, float padding)
+    public DeckGroupLayout(int cardCount, int columns, Vector2 cardSize, float padding,
+        bool hasResultsHeading, IReadOnlyList<Group> groups)
     {
         Columns = columns;
         CardSize = cardSize;
         Padding = padding;
-        _rowByCard = new int[keys.Count];
+        _rowByCard = new int[cardCount];
         var sections = new List<Section>();
         var rows = new List<Row>();
-        float top = 0;
-        for (int first = 0; first < keys.Count;)
+        float top = hasResultsHeading ? SpaceAboveHeader + HeaderHeight : 0;
+        int first = 0;
+        if (groups.Count == 0)
         {
-            int end = first + 1;
-            while (end < keys.Count && keys[end] == keys[first])
-            {
-                end++;
-            }
-
+            AddRows(cardCount);
+        }
+        foreach (var group in groups)
+        {
             top += SpaceAboveHeader;
-            sections.Add(new Section(keys[first], end - first, top));
+            sections.Add(new Section(group, top));
             top += HeaderHeight;
+            if (!group.Collapsed) AddRows(group.Count);
+        }
+
+        Sections = sections;
+        Rows = rows;
+        bool endsWithCards = rows.Count != 0 && (groups.Count == 0 || !groups[^1].Collapsed);
+        Height = endsWithCards ? top - padding : top;
+
+        void AddRows(int cardCountInGroup)
+        {
+            int end = first + cardCountInGroup;
             for (int start = first; start < end; start += columns)
             {
                 int count = Math.Min(columns, end - start);
@@ -43,16 +55,13 @@ internal sealed class DeckGroupLayout
             }
             first = end;
         }
-
-        Sections = sections;
-        Rows = rows;
-        Height = Math.Max(0, top - padding);
     }
 
     public int Columns { get; }
     public Vector2 CardSize { get; }
     public float Padding { get; }
     public float Height { get; }
+    public float Width => Columns * CardSize.X + (Columns - 1) * Padding;
     public int CardCount => _rowByCard.Length;
     public IReadOnlyList<Section> Sections { get; }
     public IReadOnlyList<Row> Rows { get; }

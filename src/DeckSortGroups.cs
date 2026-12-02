@@ -8,6 +8,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Screens;
@@ -20,6 +21,9 @@ internal static class DeckSortGroups
 {
     private const int XCostKey = -2;
     private const int UnplayableCostKey = -1;
+    private const int UnknownAcquisition = int.MinValue;
+    private const int StarterGroup = 0;
+    private const float GridTopPadding = 80;
 
     private static readonly Color HeadingColor = new(0.95f, 0.85f, 0.65f);
     private static readonly Color RuleColor = new(0.9f, 0.78f, 0.53f, 0.65f);
@@ -29,6 +33,10 @@ internal static class DeckSortGroups
         AccessTools.PropertyGetter(typeof(NCardGrid), "Columns").CreateDelegate<Func<NCardGrid, int>>();
     private static readonly Func<NCardGrid, float> GetCardPadding =
         AccessTools.PropertyGetter(typeof(NCardGrid), "CardPadding").CreateDelegate<Func<NCardGrid, float>>();
+    private static readonly Func<NCardGrid, float> GetScrollLimitTop =
+        AccessTools.PropertyGetter(typeof(NCardGrid), "ScrollLimitTop").CreateDelegate<Func<NCardGrid, float>>();
+    private static readonly Func<NCardGrid, float> GetScrollLimitBottom =
+        AccessTools.PropertyGetter(typeof(NCardGrid), "ScrollLimitBottom").CreateDelegate<Func<NCardGrid, float>>();
     private static readonly Func<NCardGrid, Dictionary<SortingOrders, Func<CardModel, CardModel, int>>> GetComparers =
         AccessTools.PropertyGetter(typeof(NCardGrid), "SortingAlgorithms")
             .CreateDelegate<Func<NCardGrid, Dictionary<SortingOrders, Func<CardModel, CardModel, int>>>>();
@@ -37,8 +45,8 @@ internal static class DeckSortGroups
             .CreateDelegate<Action<NCardGrid, List<NGridCardHolder>, int>>();
 
     [HarmonyPrefix, HarmonyPatch(nameof(NCardGrid.SetCards))]
-    private static void BeforeSetCards(NCardGrid __instance, List<SortingOrders> __2, Control ____scrollContainer,
-        out Action? __state)
+    private static void BeforeSetCards(NCardGrid __instance, ref IReadOnlyList<CardModel> __0, List<SortingOrders> __2,
+        Control ____scrollContainer, out Action? __state)
     {
         __state = null;
         if (__instance.GetParent() is not NDeckViewScreen screen)
@@ -49,10 +57,16 @@ internal static class DeckSortGroups
         var order = __2[0];
         var kind = order switch
         {
+            SortingOrders.Ascending or SortingOrders.Descending => GroupKind.Act,
             SortingOrders.TypeAscending or SortingOrders.TypeDescending => GroupKind.Type,
             SortingOrders.CostAscending or SortingOrders.CostDescending => GroupKind.Cost,
             _ => GroupKind.None,
         };
+        if (kind == GroupKind.Act)
+        {
+            // Transformations can move cards to a later Act. The grid reverses this order for descending sort.
+            __0 = __0.OrderBy(GetAcquisitionFloor).ToArray();
+        }
         if (kind == GroupKind.Cost)
         {
             // Use the same key for ordering and grouping so X-cost cards form their own section.
@@ -68,13 +82,49 @@ internal static class DeckSortGroups
             comparers[SortingOrders.CostDescending] = (a, b) => CompareCosts(b, a);
         }
 
-        if (kind == GroupKind.None && !Views.TryGetValue(__instance, out _))
+        string resultsHeading = DeckSearch.GetAppliedHeading(screen);
+        if (resultsHeading.Length != 0)
+        {
+            kind = GroupKind.None;
+        }
+        if (kind == GroupKind.None && resultsHeading.Length == 0 && !Views.TryGetValue(__instance, out _))
         {
             return;
         }
 
-        var view = Views.GetValue(__instance, _ => new GroupView(screen, ____scrollContainer));
-        view.Begin(kind);
+        var view = Views.GetValue(__instance, _ => new GroupView(screen, __instance, ____scrollContainer));
+        var acts = kind == GroupKind.Act ? __0.FirstOrDefault()?.RunState?.Acts ?? [] : [];
+        var groups = kind == GroupKind.None ? [] : PrepareGroups(__instance, view, kind, order, ref __0);
+        view.Begin(kind, resultsHeading, groups, acts);
+    }
+
+    private static DeckGroupLayout.Group[] PrepareGroups(NCardGrid grid, GroupView view, GroupKind kind,
+        SortingOrders order, ref IReadOnlyList<CardModel> cards)
+    {
+        var keys = kind switch
+        {
+            GroupKind.Act => GetAcquisitionActs(cards),
+            GroupKind.Type => cards.Select(card => (int)card.Type).ToArray(),
+            _ => cards.Select(GetCostKey).ToArray(),
+        };
+        var groups = cards.Select((card, index) => (Card: card, Key: keys[index])).GroupBy(item => item.Key);
+        var ordered = kind == GroupKind.Act
+            ? order == SortingOrders.Descending ? groups.OrderByDescending(group => group.Key) : groups.OrderBy(group => group.Key)
+            : groups.OrderBy(group => group.First().Card, Comparer<CardModel>.Create(
+                GetComparers(grid)[order].Invoke));
+        var sections = ordered.Select(group => new DeckGroupLayout.Group(group.Key, group.Count(),
+            view.IsCollapsed(kind, group.Key))).ToArray();
+        if (kind == GroupKind.Act)
+        {
+            // Keep cards with missing history in the same section, even when their raw floors differ.
+            cards = cards.Select((card, index) => (Card: card, Key: keys[index]))
+                .Where(item => !view.IsCollapsed(kind, item.Key)).OrderBy(item => item.Key).Select(item => item.Card).ToArray();
+        }
+        else if (sections.Any(section => section.Collapsed))
+        {
+            cards = cards.Where((_, index) => !view.IsCollapsed(kind, keys[index])).ToArray();
+        }
+        return sections;
     }
 
     [HarmonyFinalizer, HarmonyPatch(nameof(NCardGrid.SetCards))]
@@ -83,14 +133,14 @@ internal static class DeckSortGroups
     [HarmonyPostfix, HarmonyPatch("GetContainedCardsSize")]
     private static void WithGroupHeight(NCardGrid __instance, Vector2 ____cardSize, ref Vector2 __result)
     {
-        if (!Views.TryGetValue(__instance, out var view) || view.Kind == GroupKind.None)
+        if (!Views.TryGetValue(__instance, out var view) || !view.NeedsLayout)
         {
             return;
         }
 
         var cards = __instance.SortedCards;
         int columns = GetColumns(__instance);
-        if (columns < 1 || cards.Count == 0)
+        if (columns < 1)
         {
             view.ClearLayout();
             return;
@@ -101,8 +151,8 @@ internal static class DeckSortGroups
         if (layout is null || layout.Columns != columns || layout.CardSize != ____cardSize ||
             layout.Padding != padding || layout.CardCount != cards.Count)
         {
-            var keys = cards.Select(card => view.Kind == GroupKind.Type ? (int)card.Type : GetCostKey(card)).ToArray();
-            layout = new DeckGroupLayout(keys, columns, ____cardSize, padding);
+            layout = new DeckGroupLayout(cards.Count, columns, ____cardSize, padding, view.ResultsHeading.Length != 0,
+                view.Groups);
             view.Layout = layout;
         }
         __result.Y = layout.Height;
@@ -116,10 +166,20 @@ internal static class DeckSortGroups
     }
 
     [HarmonyPostfix, HarmonyPatch("UpdateGridPositions")]
-    private static void PositionGroupCards(NCardGrid __instance, int __state, List<List<NGridCardHolder>> ____cardRows)
+    private static void PositionGroupCards(NCardGrid __instance, int __state, List<List<NGridCardHolder>> ____cardRows,
+        Control ____scrollContainer)
     {
-        if (!Views.TryGetValue(__instance, out var view) || view.Layout is not { } layout || ____cardRows.Count == 0)
+        if (!Views.TryGetValue(__instance, out var view) || view.Layout is not { } layout)
         {
+            return;
+        }
+
+        if (____cardRows.Count == 0)
+        {
+            // With no card holders, align the heading to the space a full row would occupy.
+            view.Origin = new Vector2((____scrollContainer.Size.X - layout.Width) * 0.5f,
+                __instance.YOffset + GridTopPadding);
+            view.ShowHeadings(layout);
             return;
         }
 
@@ -136,7 +196,7 @@ internal static class DeckSortGroups
     private static bool AllocateGroupedCards(NCardGrid __instance, Control ____scrollContainer,
         List<List<NGridCardHolder>> ____cardRows, ref int ____slidingWindowCardIndex)
     {
-        if (!Views.TryGetValue(__instance, out var view) || view.Kind == GroupKind.None)
+        if (!Views.TryGetValue(__instance, out var view) || !view.NeedsLayout)
         {
             return true;
         }
@@ -287,29 +347,130 @@ internal static class DeckSortGroups
         return compareXCost != 0 ? compareXCost : firstKey.CompareTo(secondKey);
     }
 
-    private enum GroupKind { None, Type, Cost }
+    private static int GetAcquisitionFloor(CardModel card) => card.FloorAddedToDeck ?? UnknownAcquisition;
+
+    private static int[] GetAcquisitionActs(IReadOnlyList<CardModel> cards)
+    {
+        if (cards.Count == 0)
+        {
+            return Array.Empty<int>();
+        }
+
+        // The game's total floor is the sum of map visits, stored in one list per Act.
+        var history = cards[0].RunState?.MapPointHistory ?? [];
+        var actEndFloors = new int[history.Count];
+        int floor = 0;
+        for (int index = 0; index < history.Count; index++)
+        {
+            floor += history[index].Count;
+            actEndFloors[index] = floor;
+        }
+
+        var owner = cards[0].Owner;
+        var starters = owner?.Character.StartingDeck.GroupBy(card => card.Id)
+            .ToDictionary(group => group.Key, group => group.Count()) ?? [];
+        var openingCurse = cards.FirstOrDefault(card => card is AscendersBane && card.FloorAddedToDeck is 0 or 1);
+        if (openingCurse is not null)
+        {
+            starters.TryAdd(openingCurse.Id, 1);
+        }
+
+        // Starter copies and Neow rewards can both have floor 1. Account for starters removed or transformed there.
+        var openingHistory = history.FirstOrDefault()?.FirstOrDefault()?.PlayerStats
+            .FirstOrDefault(player => player.PlayerId == owner?.NetId);
+        if (openingHistory is not null)
+        {
+            foreach (var removed in openingHistory.CardsRemoved.Concat(
+                openingHistory.CardsTransformed.Select(change => change.OriginalCard)))
+            {
+                if (removed.FloorAddedToDeck is 0 or 1 && removed.Id is { } id && starters.TryGetValue(id, out int copies))
+                {
+                    starters[id] = Math.Max(0, copies - 1);
+                }
+            }
+        }
+
+        return cards.Select(card => GetAcquisitionGroup(card.Id, card.FloorAddedToDeck, starters, actEndFloors)).ToArray();
+    }
+
+    private static int GetAcquisitionGroup(ModelId id, int? floor, Dictionary<ModelId, int> starters,
+        IReadOnlyList<int> actEndFloors)
+    {
+        if (floor is 0 or 1 && starters.TryGetValue(id, out int copies) && copies > 0)
+        {
+            starters[id] = copies - 1;
+            return StarterGroup;
+        }
+        return GetAcquisitionAct(floor, actEndFloors);
+    }
+
+    private static int GetAcquisitionAct(int? floor, IReadOnlyList<int> actEndFloors)
+    {
+        if (floor is null or < 0)
+        {
+            return UnknownAcquisition;
+        }
+        if (floor <= 1)
+        {
+            return 1;
+        }
+        for (int index = 0; index < actEndFloors.Count; index++)
+        {
+            if (floor <= actEndFloors[index])
+            {
+                return index + 1;
+            }
+        }
+        return UnknownAcquisition;
+    }
+
+    internal enum GroupKind { None = 0, Act = 1, Type = 2, Cost = 3 }
 
     private sealed class GroupView
     {
+        private const float ToggleWidth = 40;
         private readonly Node2D _headings = new() { Name = "DeckUtilGroupHeadings", Visible = false };
+        private readonly HashSet<DeckViewPersistence.ClosedSection> _collapsed;
+        private readonly NCardGrid _grid;
+        private readonly Control _scrollContainer;
+        private IReadOnlyList<ActModel> _acts = [];
         private DeckGroupLayout? _shownLayout;
+        private float? _scrollAfterToggle;
+        private int? _focusAfterToggle;
 
-        public GroupView(NDeckViewScreen screen, Control scrollContainer)
+        public GroupView(NDeckViewScreen screen, NCardGrid grid, Control scrollContainer)
         {
             Screen = screen;
+            _grid = grid;
+            _scrollContainer = scrollContainer;
+            _collapsed = DeckViewPersistence.ForScreen(screen).ClosedSections;
             scrollContainer.AddChild(_headings);
             scrollContainer.MoveChild(_headings, 0);
         }
 
         public NDeckViewScreen Screen { get; }
         public GroupKind Kind { get; private set; }
+        public string ResultsHeading { get; private set; } = "";
+        public IReadOnlyList<DeckGroupLayout.Group> Groups { get; private set; } = [];
+        public bool NeedsLayout => Groups.Count != 0 || ResultsHeading.Length != 0;
         public DeckGroupLayout? Layout { get; set; }
         public Vector2 Origin { get; set; }
         public bool Positioned { get; set; }
 
-        public void Begin(GroupKind kind)
+        public bool IsCollapsed(GroupKind kind, int key) => _collapsed.Contains(new DeckViewPersistence.ClosedSection(kind, key));
+
+        public void Begin(GroupKind kind, string resultsHeading, IReadOnlyList<DeckGroupLayout.Group> groups,
+            IReadOnlyList<ActModel> acts)
         {
+            if (Kind != kind)
+            {
+                _scrollAfterToggle = null;
+                _focusAfterToggle = null;
+            }
             Kind = kind;
+            ResultsHeading = resultsHeading;
+            Groups = groups;
+            _acts = acts;
             ClearLayout();
         }
 
@@ -334,37 +495,151 @@ internal static class DeckSortGroups
 
                 var font = Screen.GetNode<Control>("%ObtainedSorter").GetNode<Label>("%Label").GetThemeFont("font");
                 string cost = Kind == GroupKind.Cost ? new LocString("gameplay_ui", "SORT_COST").GetRawText() : "";
-                float width = layout.Columns * layout.CardSize.X + (layout.Columns - 1) * layout.Padding;
+                bool japanese = LocManager.Instance.Language == "jpn";
+                if (ResultsHeading.Length != 0)
+                {
+                    float top = DeckGroupLayout.SpaceAboveHeader;
+                    bool canClear = DeckSearch.HasActiveFilters(Screen);
+                    AddHeading(ResultsHeading, layout.CardCount, top, layout.Width, font, canClear ? ToggleWidth + 8 : 0);
+                    if (canClear)
+                    {
+                        string clearLabel = japanese ? "フィルター解除" : "Clear filters";
+                        var clear = AddHeadingButton("DeckUtilClearFilters", "×", clearLabel, top, layout.Width, font);
+                        clear.TooltipText = $"{clearLabel} (Backspace)";
+                        clear.Pressed += () => DeckSearch.ClearFilters(Screen);
+                    }
+                }
                 foreach (var section in layout.Sections)
                 {
-                    string name = Kind == GroupKind.Type
-                        ? ((CardType)section.Key).ToLocString().GetFormattedText()
-                        : section.Key switch
+                    var group = section.Group;
+                    string number = group.Key.ToString(CultureInfo.CurrentCulture);
+                    string name = Kind switch
+                    {
+                        GroupKind.Act when group.Key == UnknownAcquisition => japanese ? "取得Act不明" : "Unknown Act",
+                        GroupKind.Act when group.Key == StarterGroup => japanese ? "スターター" : "Starter deck",
+                        GroupKind.Act when group.Key <= _acts.Count => _acts[group.Key - 1].Title.GetRawText(),
+                        GroupKind.Act => $"Act {number}",
+                        GroupKind.Type => ((CardType)group.Key).ToLocString().GetFormattedText(),
+                        _ => group.Key switch
                         {
                             XCostKey => $"{cost} X",
                             UnplayableCostKey => new LocString("card_keywords", "UNPLAYABLE.title").GetRawText(),
-                            _ => $"{cost} {section.Key.ToString(CultureInfo.CurrentCulture)}",
-                        };
-                    var label = new Label
-                    {
-                        Text = $"{name}({section.Count})",
-                        Position = new Vector2(0, section.Top),
-                        MouseFilter = Control.MouseFilterEnum.Ignore,
+                            _ => $"{cost} {number}",
+                        },
                     };
-                    label.AddThemeFontOverride("font", font);
-                    label.AddThemeFontSizeOverride("font_size", 26);
-                    label.AddThemeColorOverride("font_color", HeadingColor);
-                    _headings.AddChild(label);
-                    _headings.AddChild(new ColorRect
-                    {
-                        Color = RuleColor,
-                        Position = new Vector2(0, section.Top + 36),
-                        Size = new Vector2(width, 2),
-                        MouseFilter = Control.MouseFilterEnum.Ignore,
-                    });
+                    AddHeading(name, group.Count, section.Top, layout.Width, font, ToggleWidth + 8);
+                    AddToggle(group, name, section.Top, layout.Width, font, japanese);
                 }
             }
             _headings.Show();
+            if (_scrollAfterToggle is { } offset)
+            {
+                _scrollAfterToggle = null;
+                Callable.From(() =>
+                {
+                    if (GodotObject.IsInstanceValid(_grid) && _grid.IsInsideTree())
+                    {
+                        float top = GetScrollLimitTop(_grid);
+                        float bottom = Mathf.Min(top, GetScrollLimitBottom(_grid));
+                        _grid.SetScrollPosition(Mathf.Clamp(offset, bottom, top));
+                    }
+                }).CallDeferred();
+            }
+        }
+
+        private void AddToggle(DeckGroupLayout.Group group, string name, float top, float width, Font font, bool japanese)
+        {
+            string label = japanese
+                ? $"{name}を{(group.Collapsed ? "開く" : "閉じる")}" : $"{(group.Collapsed ? "Expand" : "Collapse")} {name}";
+            var toggle = AddHeadingButton($"DeckUtilSectionToggle{group.Key}", group.Collapsed ? "+" : "−", label,
+                top, width, font);
+            toggle.Pressed += () =>
+            {
+                var key = new DeckViewPersistence.ClosedSection(Kind, group.Key);
+                if (!_collapsed.Add(key))
+                {
+                    _collapsed.Remove(key);
+                }
+                DeckViewPersistence.Save(Screen);
+                _scrollAfterToggle = _scrollContainer.Position.Y;
+                _focusAfterToggle = toggle.HasFocus() ? group.Key : null;
+                DeckSort.DisplayCards(Screen);
+            };
+            if (_focusAfterToggle == group.Key)
+            {
+                _focusAfterToggle = null;
+                Callable.From(() =>
+                {
+                    if (GodotObject.IsInstanceValid(toggle) && toggle.IsVisibleInTree())
+                    {
+                        toggle.GrabFocus();
+                    }
+                }).CallDeferred();
+            }
+        }
+
+        private Button AddHeadingButton(string name, string text, string label, float top, float width, Font font)
+        {
+            var button = new Button
+            {
+                Name = name,
+                Text = text,
+                AccessibilityName = label,
+                Position = new Vector2(Mathf.Max(0, width - ToggleWidth), top),
+                Size = new Vector2(ToggleWidth, 34),
+            };
+            button.AddThemeFontOverride("font", font);
+            button.AddThemeFontSizeOverride("font_size", 24);
+            var transparent = new StyleBoxEmpty();
+            foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled" })
+            {
+                button.AddThemeStyleboxOverride(state, transparent);
+            }
+            _headings.AddChild(button);
+            return button;
+        }
+
+        private void AddHeading(string name, int count, float top, float width, Font font, float buttonSpace = 0)
+        {
+            const int fontSize = 26;
+            string suffix = $"({count})";
+            string text = name + suffix;
+            float textWidth = Mathf.Max(0, width - buttonSpace);
+            if (font.GetStringSize(text, fontSize: fontSize).X <= textWidth)
+            {
+                AddLabel(text, 0, textWidth);
+            }
+            else
+            {
+                // Keep the count readable even when the search terms fill the row.
+                float suffixWidth = Mathf.Ceil(font.GetStringSize(suffix, fontSize: fontSize).X);
+                float titleWidth = Mathf.Max(0, textWidth - suffixWidth);
+                AddLabel(name, 0, titleWidth);
+                AddLabel(suffix, titleWidth, suffixWidth);
+            }
+            _headings.AddChild(new ColorRect
+            {
+                Color = RuleColor,
+                Position = new Vector2(0, top + 36),
+                Size = new Vector2(width, 2),
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+
+            void AddLabel(string text, float x, float labelWidth)
+            {
+                var label = new Label
+                {
+                    Text = text,
+                    Position = new Vector2(x, top),
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                    TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                };
+                label.AddThemeFontOverride("font", font);
+                label.AddThemeFontSizeOverride("font_size", fontSize);
+                label.AddThemeColorOverride("font_color", HeadingColor);
+                label.Size = new Vector2(labelWidth, 36);
+                _headings.AddChild(label);
+            }
         }
     }
 }

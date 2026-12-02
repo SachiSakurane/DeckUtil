@@ -4,13 +4,20 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens;
+using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
+using FilterMode = DeckUtil.DeckQuickFilters.FilterMode;
 
 namespace DeckUtil;
 
@@ -18,20 +25,72 @@ namespace DeckUtil;
 internal static class DeckSearch
 {
     private static readonly ConditionalWeakTable<NDeckViewScreen, SearchSession> Sessions = new();
-    private static readonly Lazy<Dictionary<string, string>> JapaneseReadings = new(() =>
+    private static readonly Lazy<Dictionary<string, string>> JapaneseReadings =
+        new(() => LoadReadings("DeckUtil.JapaneseCardReadings.json"));
+    internal static readonly Lazy<(Dictionary<string, string> Readings, Regex Terms)> JapaneseTextReadings = new(() =>
     {
-        using var stream = typeof(DeckSearch).Assembly.GetManifestResourceStream("DeckUtil.JapaneseCardReadings.json")!;
-        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
+        var readings = LoadReadings("DeckUtil.JapaneseCardTextReadings.json");
+        var alternatives = readings.Keys.OrderByDescending(term => term.Length).Select(Regex.Escape);
+        return (readings, new Regex(string.Join("|", alternatives), RegexOptions.CultureInvariant));
     });
+    internal static readonly Regex DescriptionMarkup = new(
+        @"\[img(?:=[^\]]*)?\].*?\[/img\]|\[/?[a-z][^\]\r\n]*\]",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
-    public static LineEdit Attach(NDeckViewScreen screen, HBoxContainer row, Font font, int fontSize, Action refreshCards)
+    public static (DeckQuickFilters.Entry[] Filters, LineEdit Search) Attach(NDeckViewScreen screen,
+        HBoxContainer row, Font font, int fontSize, Player player, Action refreshCards)
     {
+        bool japanese = LocManager.Instance.Language == "jpn";
+        string energyIconPath = player.Character.CardPool.EnergyIconPath;
+        const float scrollbarHalfHeight = 2;
+        var strip = new ScrollContainer
+        {
+            Name = "DeckUtilKeywordStrip",
+            FollowFocus = true,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Auto,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            CustomMinimumSize = new Vector2(0, DeckQuickFilters.ButtonSize + scrollbarHalfHeight * 2),
+        };
+        row.AddChild(strip);
+        var keywordRow = new HBoxContainer { Name = "Keywords" };
+        keywordRow.AddThemeConstantOverride("separation", 8);
+        strip.AddChild(keywordRow);
+        var scrollbar = strip.GetHScrollBar();
+        scrollbar.AddThemeStyleboxOverride("scroll", new StyleBoxEmpty());
+        var thumb = new StyleBoxFlat
+        {
+            BgColor = new Color(1, 1, 1, 0.4f),
+            ContentMarginTop = scrollbarHalfHeight,
+            ContentMarginBottom = scrollbarHalfHeight,
+        };
+        foreach (string style in new[] { "grabber", "grabber_highlight", "grabber_pressed" })
+        {
+            scrollbar.AddThemeStyleboxOverride(style, thumb);
+        }
+        strip.GuiInput += input =>
+        {
+            if (input is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.WheelUp or MouseButton.WheelDown } wheel &&
+                scrollbar.Visible)
+            {
+                int previous = strip.ScrollHorizontal;
+                strip.ScrollHorizontal += wheel.ButtonIndex == MouseButton.WheelUp ? -100 : 100;
+                if (strip.ScrollHorizontal != previous)
+                {
+                    strip.AcceptEvent();
+                }
+            }
+        };
+        var tooltip = new QuickFilterTooltip(screen, scrollbar);
+        var filters = DeckQuickFilters.Attach(keywordRow, font, japanese, energyIconPath, tooltip, refreshCards);
+
         var search = new NMegaLineEdit
         {
             Name = "DeckUtilSearch",
             PlaceholderText = new LocString("card_library", "SEARCH_PLACEHOLDER").GetRawText(),
             ClearButtonEnabled = true,
-            CustomMinimumSize = new Vector2(260, 42),
+            CustomMinimumSize = new Vector2(240, 42),
         };
         search.AddThemeFontOverride("font", font);
         search.AddThemeFontSizeOverride("font_size", fontSize);
@@ -54,7 +113,7 @@ internal static class DeckSearch
         var delay = new Timer { OneShot = true, WaitTime = 0.15 };
         search.AddChild(delay);
         delay.Timeout += refreshCards;
-        var session = new SearchSession(delay, noResults);
+        var session = new SearchSession(search, delay, noResults, filters, player, refreshCards);
         Sessions.Add(screen, session);
         search.TextChanged += text =>
         {
@@ -72,40 +131,207 @@ internal static class DeckSearch
                 refreshCards();
             }
         };
-        return search;
+        screen.GetNode<NTickbox>("%Upgrades").Toggled += _ => refreshCards();
+        return (filters, search);
+    }
+
+    internal static bool HasActiveFilters(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) && session.Filters.Any(filter => filter.Mode != FilterMode.None);
+
+    internal static bool ClearFilters(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) && ClearFilters(session);
+
+    private static bool ClearFilters(SearchSession session)
+    {
+        bool changed = false;
+        foreach (var filter in session.Filters)
+        {
+            if (filter.Mode != FilterMode.None)
+            {
+                filter.SetMode(FilterMode.None);
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            session.RefreshCards();
+        }
+        return changed;
     }
 
     [HarmonyPrefix]
-    private static void FilterBeforeDisplay(NCardGrid __instance, ref IReadOnlyList<CardModel> __0)
+    [HarmonyPriority(Priority.High)]
+    private static void FilterBeforeDisplay(NCardGrid __instance, ref IReadOnlyList<CardModel> __0, PileType __1)
     {
         if (__instance.GetParent() is not NDeckViewScreen screen || !Sessions.TryGetValue(screen, out var session))
         {
             return;
         }
 
+        __0 = UpdateCards(session, __0, __1, __instance.IsShowingUpgrades);
+    }
+
+    internal static void InitializeCounts(NDeckViewScreen screen, IReadOnlyList<CardModel> cards, PileType pile,
+        bool showUpgrades)
+    {
+        if (Sessions.TryGetValue(screen, out var session))
+        {
+            UpdateCards(session, cards, pile, showUpgrades);
+        }
+    }
+
+    private static IReadOnlyList<CardModel> UpdateCards(SearchSession session, IReadOnlyList<CardModel> cards,
+        PileType pile, bool showUpgrades)
+    {
         session.Delay.Stop();
         string query = session.Query;
-        if (query.Length == 0)
+        session.AppliedQuery = query;
+        string language = LocManager.Instance.Language;
+        bool japanese = language == "jpn";
+        bool useEnglishEffects = language is not ("jpn" or "eng");
+        var filters = session.Filters;
+        bool strikeAvailable = DeckQuickFilters.IsStrikeAvailable(session.Player.Relics, cards);
+        bool etherealAvailable = DeckQuickFilters.IsEtherealAvailable(session.Player.Character, cards);
+        bool exhaustAvailable = DeckQuickFilters.IsExhaustAvailable(session.Player.Relics, cards);
+        var available = filters.Select(filter => filter.CanSelect(strikeAvailable, etherealAvailable, exhaustAvailable)).ToArray();
+        var modes = filters.Select((filter, index) => available[index] ? filter.Mode : FilterMode.None).ToArray();
+        var deckCounts = new int[filters.Length];
+        var searchCounts = new int[filters.Length];
+        var nonExcludedMatches = new List<CardModel>(cards.Count);
+        var filterMatches = new List<CardModel>(cards.Count);
+        foreach (var card in cards)
         {
-            session.NoResults.Hide();
-            return;
+            bool matchesName = query.Length == 0 || MatchesName(card.Title, card.Id.Entry, query, japanese);
+            var (preview, upgraded) = PreparePreview(card, showUpgrades);
+            string? description = !matchesName || !useEnglishEffects ? RenderDescription(preview, pile, upgraded) : null;
+            bool matchesSearch = matchesName || MatchesDescription(description!, query, japanese);
+
+            string effects = DeckQuickFilters.GetEffectText(useEnglishEffects
+                ? RenderDescriptionInEnglish(preview, pile, upgraded)
+                : description!);
+            bool hasCalculatedHits = preview.DynamicVars.ContainsKey("CalculatedHits");
+            bool matchesIncluded = false;
+            bool matchesExcluded = false;
+            for (int index = 0; index < filters.Length; index++)
+            {
+                if (filters[index].Matches(card, effects, hasCalculatedHits))
+                {
+                    deckCounts[index]++;
+                    if (matchesSearch)
+                    {
+                        searchCounts[index]++;
+                    }
+                    matchesIncluded |= modes[index] == FilterMode.Include;
+                    matchesExcluded |= modes[index] == FilterMode.Exclude;
+                }
+            }
+            if (matchesSearch && !matchesExcluded)
+            {
+                nonExcludedMatches.Add(card);
+                if (matchesIncluded)
+                {
+                    filterMatches.Add(card);
+                }
+            }
         }
 
-        bool japanese = LocManager.Instance.Language == "jpn";
-        __0 = __0.Where(card => MatchesName(card.Title, card.Id.Entry, query, japanese)).ToArray();
-        session.NoResults.Visible = __0.Count == 0;
+        for (int index = 0; index < filters.Length; index++)
+        {
+            filters[index].UpdateDisplay(available[index], deckCounts[index], searchCounts[index]);
+        }
+        string included = string.Join(" / ", filters.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title));
+        var excluded = filters.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => $"−{filter.Title}").ToArray();
+        bool filtering = included.Length != 0 || excluded.Length != 0 || query.Length != 0;
+        var results = included.Length != 0 ? filterMatches : nonExcludedMatches;
+        string searchText = query.Length == 0 ? "" : session.Search.Text.Trim();
+        string heading = string.Join(" + ", new[] { searchText, included }.Where(text => text.Length != 0));
+        session.AppliedHeading = $"{heading} {string.Join(" ", excluded)}".Trim();
+        session.NoResults.Visible = filtering && results.Count == 0;
+        return filtering ? results : cards;
+    }
+
+    internal static string GetAppliedQuery(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) ? session.AppliedQuery : "";
+
+    internal static string GetAppliedHeading(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) ? session.AppliedHeading : "";
+
+    internal static string? GetNameReading(string cardId) => JapaneseReadings.Value.GetValueOrDefault(cardId);
+
+    private static Dictionary<string, string> LoadReadings(string resourceName)
+    {
+        using var stream = typeof(DeckSearch).Assembly.GetManifestResourceStream(resourceName)!;
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(stream)!;
     }
 
     private static bool MatchesName(string title, string cardId, string query, bool japanese)
     {
         return Normalize(title).Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            (japanese && JapaneseReadings.Value.TryGetValue(cardId, out string? reading) &&
-                reading.Contains(query, StringComparison.OrdinalIgnoreCase));
+            (japanese && GetNameReading(cardId)?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
     }
 
-    private static string Normalize(string text)
+    private static (CardModel Preview, bool Upgraded) PreparePreview(CardModel card, bool showUpgrades)
     {
-        var kana = text.Normalize(NormalizationForm.FormKC).Trim().ToCharArray();
+        // The grid upgrades a mutable copy and refreshes its preview variables before drawing the card.
+        var preview = (CardModel)card.MutableClone();
+        bool previewUpgrade = showUpgrades && preview.IsUpgradable;
+        if (previewUpgrade)
+        {
+            preview.UpgradeInternal(false);
+        }
+
+        var mode = previewUpgrade ? CardPreviewMode.Upgrade : CardPreviewMode.Normal;
+        var vars = preview.DynamicVars;
+        vars.ClearPreview();
+        preview.UpdateDynamicVarPreview(mode, null, vars);
+        if (preview.Enchantment is { } enchantment)
+        {
+            var enchantmentVars = enchantment.DynamicVars;
+            enchantmentVars.ClearPreview();
+            preview.UpdateDynamicVarPreview(mode, null, enchantmentVars);
+        }
+        return (preview, previewUpgrade);
+    }
+
+    private static string RenderDescription(CardModel preview, PileType pile, bool upgraded) =>
+        upgraded ? preview.GetDescriptionForUpgradePreview() : preview.GetDescriptionForPile(pile, null);
+
+    private static string RenderDescriptionInEnglish(CardModel preview, PileType pile, bool upgraded)
+    {
+        var localization = LocManager.Instance;
+        localization.StartOverridingLanguageAsEnglish();
+        try
+        {
+            return RenderDescription(preview, pile, upgraded);
+        }
+        finally
+        {
+            localization.StopOverridingLanguageAsEnglish();
+        }
+    }
+
+    private static bool MatchesDescription(string description, string query, bool japanese)
+    {
+        string plainText = Normalize(DescriptionMarkup.Replace(description, ""));
+        if (plainText.Contains(query, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (!japanese)
+        {
+            return false;
+        }
+
+        var (readings, terms) = JapaneseTextReadings.Value;
+        string reading = terms.Replace(plainText, match => readings[match.Value]);
+        return reading.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string Normalize(string text) => NormalizeKana(text).Trim();
+
+    internal static string NormalizeKana(string text)
+    {
+        var kana = text.Normalize(NormalizationForm.FormKC).ToCharArray();
         for (int index = 0; index < kana.Length; index++)
         {
             if (kana[index] is (>= 'ァ' and <= 'ヶ') or 'ヽ' or 'ヾ')
@@ -116,8 +342,49 @@ internal static class DeckSearch
         return new string(kana);
     }
 
-    private sealed record SearchSession(Timer Delay, Label NoResults)
+    [HarmonyPatch(typeof(NGame), nameof(NGame._Input))]
+    private static class SearchShortcut
+    {
+        [HarmonyPrefix]
+        private static bool HandleSearchShortcut(InputEvent __0)
+        {
+            if (__0 is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Enter or Key.KpEnter or Key.Backspace } key ||
+                key.AltPressed || key.CtrlPressed || key.MetaPressed || key.ShiftPressed ||
+                ActiveScreenContext.Instance.GetCurrentScreen() is not NDeckViewScreen screen ||
+                !Sessions.TryGetValue(screen, out var session) || !session.Search.IsVisibleInTree())
+            {
+                return true;
+            }
+
+            var viewport = session.Search.GetViewport();
+            var focus = viewport.GuiGetFocusOwner();
+            if (focus is LineEdit or TextEdit || (focus is OptionButton option && option.GetPopup().Visible))
+            {
+                return true;
+            }
+
+            if (key.Keycode == Key.Backspace)
+            {
+                if (!ClearFilters(session))
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                session.Search.GrabFocus();
+                session.Search.Edit();
+            }
+            viewport.SetInputAsHandled();
+            return false;
+        }
+    }
+
+    private sealed record SearchSession(LineEdit Search, Timer Delay, Label NoResults,
+        DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards)
     {
         public string Query { get; set; } = "";
+        public string AppliedQuery { get; set; } = "";
+        public string AppliedHeading { get; set; } = "";
     }
 }

@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary;
@@ -13,6 +17,10 @@ namespace DeckUtil;
 [HarmonyPatch(typeof(NDeckViewScreen))]
 internal static class DeckSort
 {
+    // The stock tab texture has six transparent rows below its 50 painted rows.
+    private const float TabVisibleFraction = 50f / 56f;
+    private const int HeaderHeightIncrease = 16;
+
     private static readonly (string Label, SortingOrders Ascending, SortingOrders Descending)[] SortItems =
     {
         ("SORT_OBTAINED", SortingOrders.Ascending, SortingOrders.Descending),
@@ -23,12 +31,13 @@ internal static class DeckSort
 
     private static readonly ConditionalWeakTable<NDeckViewScreen, OptionButton> Selectors = new();
 
-    private static readonly Action<NDeckViewScreen> DisplayCards =
+    internal static readonly Action<NDeckViewScreen> DisplayCards =
         AccessTools.Method(typeof(NDeckViewScreen), "DisplayCards").CreateDelegate<Action<NDeckViewScreen>>();
 
     [HarmonyPrefix, HarmonyPatch(nameof(NDeckViewScreen._Ready))]
-    private static void PinHeader(NDeckViewScreen __instance)
+    private static void PinHeader(NDeckViewScreen __instance, Player ____player, List<SortingOrders> ____sortingPriority)
     {
+        DeckViewPersistence.Attach(__instance, ____player, ____sortingPriority);
         var background = __instance.GetNode<Control>("%SortingBg");
         var header = background.GetParent<Control>();
         var scrollContainer = header.GetParent<Control>();
@@ -41,10 +50,14 @@ internal static class DeckSort
         header.Reparent(grid, false);
         header.OffsetLeft = left;
         header.OffsetRight = right;
+        header.OffsetBottom += HeaderHeightIncrease / TabVisibleFraction;
         header.MouseFilter = Control.MouseFilterEnum.Ignore;
         background.MouseFilter = Control.MouseFilterEnum.Ignore;
-        // The stock tab texture has six transparent rows below its 50 painted rows.
-        float visibleBottom = Mathf.Lerp(header.OffsetTop, header.OffsetBottom, 50f / 56f);
+        float visibleBottom = Mathf.Lerp(header.OffsetTop, header.OffsetBottom, TabVisibleFraction);
+        var row = header.GetNode<HBoxContainer>("HBoxContainer");
+        float centerShift = (visibleBottom - header.OffsetBottom) * 0.5f;
+        row.OffsetTop += centerShift;
+        row.OffsetBottom += centerShift;
         ClipCardsBelowHeader(grid, scrollContainer, scrollIndex, visibleBottom);
         AddHeaderShadow(header, visibleBottom - header.OffsetTop);
     }
@@ -101,7 +114,8 @@ internal static class DeckSort
     [HarmonyPostfix, HarmonyPatch(nameof(NDeckViewScreen._Ready))]
     private static void AfterReady(NDeckViewScreen __instance, NCardViewSortButton ____obtainedSorter,
         NCardViewSortButton ____typeSorter, NCardViewSortButton ____costSorter,
-        NCardViewSortButton ____alphabetSorter, List<SortingOrders> ____sortingPriority)
+        NCardViewSortButton ____alphabetSorter, List<SortingOrders> ____sortingPriority, Player ____player,
+        List<CardModel> ____cards, CardPile ____pile, NCardGrid ____grid)
     {
         var direction = ____obtainedSorter;
         var label = direction.GetNode<Label>("%Label");
@@ -112,6 +126,7 @@ internal static class DeckSort
         {
             Name = "DeckUtilSortItem",
             CustomMinimumSize = new Vector2(220, 42),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
             FitToLongestItem = true,
         };
         var font = label.GetThemeFont("font");
@@ -135,25 +150,79 @@ internal static class DeckSort
         ____costSorter.Hide();
         ____alphabetSorter.Hide();
         label.Hide();
+        iconRow.CustomMinimumSize = Vector2.Zero;
         iconRow.SetOffsetsPreset(Control.LayoutPreset.FullRect);
         iconRow.Alignment = BoxContainer.AlignmentMode.Center;
         direction.CustomMinimumSize = new Vector2(52, 42);
-        direction.GetNode<Control>("%ButtonImage").PivotOffset = new Vector2(20, 21);
+        direction.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        var buttonImage = direction.GetNode<Control>("%ButtonImage");
+        buttonImage.PivotOffset = new Vector2(20, 21);
+        float imageShift = direction.CustomMinimumSize.Y * (1 - TabVisibleFraction) * 0.5f;
+        buttonImage.OffsetTop += imageShift;
+        buttonImage.OffsetBottom += imageShift;
 
+        const float headerPadding = 12;
+        row.OffsetLeft = headerPadding;
+        row.OffsetRight = -headerPadding;
+        row.Alignment = BoxContainer.AlignmentMode.Begin;
         row.AddThemeConstantOverride("separation", 8);
         row.AddChild(selector);
-        row.MoveChild(selector, direction.GetIndex());
-        var search = DeckSearch.Attach(__instance, row, font, fontSize, () => DisplayCards(__instance));
+        row.MoveChild(selector, direction.GetIndex() + 1);
+        var (filters, search) = DeckSearch.Attach(__instance, row, font, fontSize, ____player,
+            () => DisplayCards(__instance));
+        search.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        // The game's _Ready already drew the cards before the filter controls were attached.
+        DeckSearch.InitializeCounts(__instance, ____cards, ____pile.Type, ____grid.IsShowingUpgrades);
 
         // The card grid already points to the original button for upward controller navigation.
         selector.FocusNeighborBottom = direction.FocusNeighborBottom;
-        selector.FocusNeighborRight = direction.GetPath();
-        direction.FocusNeighborLeft = selector.GetPath();
-        direction.FocusNeighborRight = search.GetPath();
-        search.FocusNeighborLeft = direction.GetPath();
+        direction.FocusNeighborRight = selector.GetPath();
+        selector.FocusNeighborLeft = direction.GetPath();
+        foreach (var entry in filters)
+        {
+            entry.Button.FocusNeighborBottom = direction.FocusNeighborBottom;
+            entry.Button.VisibilityChanged += LinkVisibleFilters;
+        }
+        LinkVisibleFilters();
 
         Selectors.Add(__instance, selector);
         selector.ItemSelected += index => ApplySort(__instance, ____sortingPriority, (int)index, direction.IsDescending);
+
+        void LinkVisibleFilters()
+        {
+            if (!row.IsVisibleInTree())
+            {
+                return;
+            }
+
+            Control previous = selector;
+            foreach (var entry in filters)
+            {
+                var filter = entry.Button;
+                if (!filter.Visible)
+                {
+                    continue;
+                }
+                previous.FocusNeighborRight = filter.GetPath();
+                filter.FocusNeighborLeft = previous.GetPath();
+                previous = filter;
+            }
+            previous.FocusNeighborRight = search.GetPath();
+            search.FocusNeighborLeft = previous.GetPath();
+        }
+    }
+
+    [HarmonyPatch(typeof(NCardGrid), nameof(NCardGrid.YOffset), MethodType.Setter)]
+    private static class DeckGridTopInset
+    {
+        [HarmonyPrefix]
+        private static void IncludeHeaderHeight(NCardGrid __instance, ref int __0)
+        {
+            if (__instance.GetParent() is NDeckViewScreen)
+            {
+                __0 += HeaderHeightIncrease;
+            }
+        }
     }
 
     [HarmonyPrefix, HarmonyPatch("OnObtainedSort")]
@@ -175,6 +244,7 @@ internal static class DeckSort
         priority.Remove(item.Ascending);
         priority.Remove(item.Descending);
         priority.Insert(0, descending ? item.Descending : item.Ascending);
+        DeckViewPersistence.SaveSort(screen, priority);
         DisplayCards(screen);
     }
 }
