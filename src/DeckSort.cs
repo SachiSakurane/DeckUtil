@@ -26,6 +26,78 @@ internal static class DeckSort
     private static readonly Action<NDeckViewScreen> DisplayCards =
         AccessTools.Method(typeof(NDeckViewScreen), "DisplayCards").CreateDelegate<Action<NDeckViewScreen>>();
 
+    [HarmonyPrefix, HarmonyPatch(nameof(NDeckViewScreen._Ready))]
+    private static void PinHeader(NDeckViewScreen __instance)
+    {
+        var background = __instance.GetNode<Control>("%SortingBg");
+        var header = background.GetParent<Control>();
+        var scrollContainer = header.GetParent<Control>();
+        var grid = scrollContainer.GetParent<Control>();
+        float left = scrollContainer.OffsetLeft + header.OffsetLeft;
+        float right = scrollContainer.OffsetRight + header.OffsetRight;
+        int scrollIndex = scrollContainer.GetIndex();
+
+        // The grid can center or scroll its cards independently of the header.
+        header.Reparent(grid, false);
+        header.OffsetLeft = left;
+        header.OffsetRight = right;
+        header.MouseFilter = Control.MouseFilterEnum.Ignore;
+        background.MouseFilter = Control.MouseFilterEnum.Ignore;
+        // The stock tab texture has six transparent rows below its 50 painted rows.
+        float visibleBottom = Mathf.Lerp(header.OffsetTop, header.OffsetBottom, 50f / 56f);
+        ClipCardsBelowHeader(grid, scrollContainer, scrollIndex, visibleBottom);
+        AddHeaderShadow(header, visibleBottom - header.OffsetTop);
+    }
+
+    private static void ClipCardsBelowHeader(Control grid, Control scrollContainer, int scrollIndex, float clipTop)
+    {
+        var clip = new Control
+        {
+            Name = "DeckUtilCardClip",
+            ClipContents = true,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        grid.AddChild(clip);
+        grid.MoveChild(clip, scrollIndex);
+        clip.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        clip.OffsetTop = clipTop;
+
+        // Keep the game's scroll coordinates and full-width anchors relative to the original grid origin.
+        var content = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
+        clip.AddChild(content);
+        content.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        content.OffsetTop = -clipTop;
+        scrollContainer.Reparent(content, false);
+    }
+
+    private static void AddHeaderShadow(Control header, float top)
+    {
+        const float shadowHeight = 7;
+        var texture = new GradientTexture2D
+        {
+            Gradient = new Gradient
+            {
+                Offsets = new[] { 0f, 0.5f, 1f },
+                Colors = new[] { new Color(0, 0, 0, 0.16f), new Color(0, 0, 0, 0.04f), new Color(0, 0, 0, 0) },
+            },
+            FillTo = Vector2.Down,
+            Width = 2,
+            Height = 16,
+        };
+        var shadow = new TextureRect
+        {
+            Name = "DeckUtilHeaderShadow",
+            Texture = texture,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        header.AddChild(shadow);
+        header.MoveChild(shadow, 0);
+        shadow.AnchorRight = 1;
+        shadow.OffsetTop = top;
+        shadow.OffsetBottom = top + shadowHeight;
+    }
+
     [HarmonyPostfix, HarmonyPatch(nameof(NDeckViewScreen._Ready))]
     private static void AfterReady(NDeckViewScreen __instance, NCardViewSortButton ____obtainedSorter,
         NCardViewSortButton ____typeSorter, NCardViewSortButton ____costSorter,
@@ -71,12 +143,14 @@ internal static class DeckSort
         row.AddThemeConstantOverride("separation", 8);
         row.AddChild(selector);
         row.MoveChild(selector, direction.GetIndex());
+        var search = DeckSearch.Attach(__instance, row, font, fontSize, () => DisplayCards(__instance));
 
         // The card grid already points to the original button for upward controller navigation.
         selector.FocusNeighborBottom = direction.FocusNeighborBottom;
         selector.FocusNeighborRight = direction.GetPath();
         direction.FocusNeighborLeft = selector.GetPath();
-        direction.FocusNeighborRight = direction.GetPath();
+        direction.FocusNeighborRight = search.GetPath();
+        search.FocusNeighborLeft = direction.GetPath();
 
         Selectors.Add(__instance, selector);
         selector.ItemSelected += index => ApplySort(__instance, ____sortingPriority, (int)index, direction.IsDescending);

@@ -2,6 +2,8 @@
 
 Slay the Spire 2 用の Mod です。ラン中のデッキ画面では、ドロップダウンでソート項目を選び、隣の矢印ボタンで昇順と降順を切り替えられます。カードタイプ順やコスト順では、件数付きの見出しと横線の下に、グループごとのカードが新しい行から並びます。
 
+ソート欄の隣にある検索窓は、表示中のカード名を部分一致で検索します。日本語では読み仮名にも対応し、「冒涜」は `ぼうとく` や `ボウトク` でも検索できます。
+
 ## ビルド
 
 .NET 9 SDK と、Steam 版 Slay the Spire 2 のインストールが必要です。ゲームに同梱される `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` を参照して、Windows・macOS・Linux 共通の DLL をビルドします。
@@ -44,6 +46,15 @@ dotnet build -c Release -t:PackMod
 ```
 
 `bin/Release/net9.0/DeckUtil.zip` に `DeckUtil.dll`、`DeckUtil.json`、`LICENSE` が入ります。Release ビルドはデバッグ情報の生成を無効にし、DLL にビルド環境の PDB パスが記録されるのを防ぎます。
+
+## 日本語の読み仮名を更新
+
+読み仮名は DLL に内蔵されています。ゲームのカード名に変更があった場合は、SudachiPy と SudachiDict-core を使って手元のゲームから辞書を再生成できます。誤読の補正は生成スクリプトの `READING_OVERRIDES` に追加します。
+
+```sh
+python3 -m pip install SudachiPy==0.7.0 SudachiDict-core==20261015
+python3 build/generate_japanese_readings.py "/path/to/Slay the Spire 2.pck"
+```
 
 ## ライセンス
 
