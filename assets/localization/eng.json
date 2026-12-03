@@ -27,6 +27,7 @@
   "search.options": "Search options",
   "search.effectOption": "Effect: {0}",
   "search.cardOption": "Card: {0}",
+  "search.terms": "Focus|Evoke",
   "search.alias.Draw": "draw cards",
   "filters.excludedCount": "Exclude {0} ({1})",
   "filters.count": "{0} ({1})",

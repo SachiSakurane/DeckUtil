@@ -190,14 +190,14 @@ internal static class DeckSortGroups
     private static void RestoreCostComparers(Action? __state) => __state?.Invoke();
 
     [HarmonyPostfix, HarmonyPatch("GetContainedCardsSize")]
-    private static void WithGroupHeight(NCardGrid __instance, Vector2 ____cardSize, ref Vector2 __result)
+    private static void WithGroupHeight(NCardGrid __instance, Vector2 ____cardSize, IReadOnlyList<CardModel> ____cards,
+        ref Vector2 __result)
     {
         if (!Views.TryGetValue(__instance, out var view) || !view.NeedsLayout)
         {
             return;
         }
 
-        var cards = __instance.SortedCards;
         int columns = GetColumns(__instance);
         if (columns < 1)
         {
@@ -208,9 +208,9 @@ internal static class DeckSortGroups
         float padding = GetCardPadding(__instance);
         var layout = view.Layout;
         if (layout is null || layout.Columns != columns || layout.CardSize != ____cardSize ||
-            layout.Padding != padding || layout.CardCount != cards.Count)
+            layout.Padding != padding || layout.CardCount != ____cards.Count)
         {
-            layout = new DeckGroupLayout(cards.Count, columns, ____cardSize, padding, view.ResultsHeading.Text.Length != 0,
+            layout = new DeckGroupLayout(____cards.Count, columns, ____cardSize, padding, view.ResultsHeading.Text.Length != 0,
                 view.Groups);
             view.Layout = layout;
         }

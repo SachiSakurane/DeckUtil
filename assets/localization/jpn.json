@@ -27,6 +27,7 @@
   "search.options": "検索候補",
   "search.effectOption": "効果：{0}",
   "search.cardOption": "カード：{0}",
+  "search.terms": "集中力|解放|開放|引く",
   "search.alias.Draw": "引く",
   "search.alias.Poison": "どく",
   "filters.excludedCount": "除外 {0} ({1})",

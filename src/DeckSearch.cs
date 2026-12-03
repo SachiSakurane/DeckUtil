@@ -32,6 +32,7 @@ internal static class DeckSearch
     private static bool _changingLanguageForSearch;
     internal static readonly AccessTools.FieldRef<NGridCardHolder, CardModel?> GetBaseCard =
         AccessTools.FieldRefAccess<NGridCardHolder, CardModel?>("_baseCard");
+    internal static readonly Action<CardModel> UpgradeForPreview = CreatePreviewUpgrade();
     private static readonly Lazy<Dictionary<string, string>> JapaneseReadings =
         new(() => LoadReadings("DeckUtil.JapaneseCardReadings.json"));
     internal static readonly Lazy<(Dictionary<string, string> Readings, Regex Terms)> JapaneseTextReadings = new(() =>
@@ -217,7 +218,7 @@ internal static class DeckSearch
                 string id = card.Id.Entry;
                 string title = card.Title;
                 string? reading = language == "jpn" ? GetNameReading(id) : null;
-                if ((SearchTermEquals(title, query) || (reading is not null && SearchTermEquals(reading, query))) &&
+                if ((SearchTermEquals(title, query, language) || (reading is not null && SearchTermEquals(reading, query, language))) &&
                     seen.Add(id))
                 {
                     AddSuggestion(new SearchTarget(title, null, id));
@@ -234,11 +235,17 @@ internal static class DeckSearch
     }
 
     internal static bool MatchesEffectSearchTerm(DeckQuickFilters.Id id, string title, string language, string normalizedQuery) =>
-        SearchTermEquals(title, normalizedQuery) ||
-        (DeckText.Find($"search.alias.{id}", language) is { } alias && SearchTermEquals(alias, normalizedQuery));
+        SearchTermEquals(title, normalizedQuery, language) ||
+        (DeckText.Find($"search.alias.{id}", language) is { } alias && SearchTermEquals(alias, normalizedQuery, language));
 
-    private static bool SearchTermEquals(string term, string normalizedQuery) =>
-        Normalize(term).Equals(normalizedQuery, StringComparison.OrdinalIgnoreCase);
+    private static bool SearchTermEquals(string term, string normalizedQuery, string language)
+    {
+        string normalizedTerm = Normalize(term);
+        return language == "ara"
+            ? CultureInfo.GetCultureInfo("ar").CompareInfo.Compare(normalizedTerm, normalizedQuery,
+                CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) == 0
+            : normalizedTerm.Equals(normalizedQuery, StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool HasActiveFilters(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) && session.Selections.Any(filter => filter.Mode != FilterMode.None);
@@ -539,6 +546,18 @@ internal static class DeckSearch
             (japanese && GetNameReading(cardId)?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
     }
 
+    private static Action<CardModel> CreatePreviewUpgrade()
+    {
+        if (AccessTools.Method(typeof(CardModel), "UpgradeInternal", [typeof(bool)]) is { } method)
+        {
+            var upgrade = method.CreateDelegate<Action<CardModel, bool>>();
+            return card => upgrade(card, false);
+        }
+
+        return AccessTools.Method(typeof(CardModel), "UpgradeInternal", Type.EmptyTypes)
+            .CreateDelegate<Action<CardModel>>();
+    }
+
     private static (CardModel Preview, bool Upgraded) PreparePreview(CardModel card, bool showUpgrades)
     {
         // The grid upgrades a mutable copy and refreshes its preview variables before drawing the card.
@@ -546,7 +565,7 @@ internal static class DeckSearch
         bool previewUpgrade = showUpgrades && preview.IsUpgradable;
         if (previewUpgrade)
         {
-            preview.UpgradeInternal(false);
+            UpgradeForPreview(preview);
         }
 
         var mode = previewUpgrade ? CardPreviewMode.Upgrade : CardPreviewMode.Normal;

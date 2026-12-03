@@ -104,7 +104,7 @@ internal sealed class DeckCardKeywordMenu
         {
             return false;
         }
-        bool japanese = LocManager.Instance.Language == "jpn";
+        string language = LocManager.Instance.Language;
         foreach (var child in _items.GetChildren())
         {
             _items.RemoveChild(child);
@@ -120,7 +120,7 @@ internal sealed class DeckCardKeywordMenu
         bool upgraded = (baseCard ?? model).IsUpgraded;
         string upgradeLabel = DeckText.Get(upgraded ? "search.upgraded" : "search.unupgraded");
         options.Add(new CardFilterOption(upgradeLabel, CardFilterKind.Upgrade, upgraded ? 1 : 0));
-        options.AddRange(GetKeywords(model.Title, GetDescriptionLabel(card).Text, japanese).Select(term => new CardFilterOption(term)));
+        options.AddRange(GetKeywords(model.Title, GetDescriptionLabel(card).Text, language).Select(term => new CardFilterOption(term)));
         var buttons = options.Select(AddItem).ToArray();
         for (int index = 0; index < buttons.Length; index++)
         {
@@ -227,7 +227,7 @@ internal sealed class DeckCardKeywordMenu
         }
     }
 
-    internal static string[] GetKeywords(string title, string description, bool japanese)
+    internal static string[] GetKeywords(string title, string description, string language)
     {
         var terms = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -240,14 +240,10 @@ internal sealed class DeckCardKeywordMenu
         }
 
         string plainDescription = DeckSearch.DescriptionMarkup.Replace(description, "");
-        var known = DeckQuickFilters.GetSearchTitles(japanese)
-            .Concat(japanese ? new[] { "集中力", "解放", "開放", "引く" } : new[] { "Focus", "Evoke" });
-        var candidates = known.Select(term => (Term: term, Pattern: term switch
-            {
-                "毒" => "毒(?!素)",
-                _ when japanese => Regex.Escape(term),
-                _ => $@"\b{Regex.Escape(term)}\b",
-            }))
+        var known = DeckQuickFilters.GetSearchTitles(language)
+            .Concat(DeckText.Get("search.terms", language).Split('|'));
+        var candidates = known.Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(term => (Term: term, Pattern: DeckText.GetKeywordPattern(term, language)))
             .ToArray();
         foreach (var (term, pattern) in candidates)
         {

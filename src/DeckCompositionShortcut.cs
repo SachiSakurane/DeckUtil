@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
 using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.ControllerInput;
@@ -14,6 +17,11 @@ namespace DeckUtil;
 [HarmonyPatch(typeof(NGame), nameof(NGame._Input))]
 internal static class DeckCompositionShortcut
 {
+    private static readonly Func<NHotkeyManager, string, Action?>? GetReleasedBinding =
+        AccessTools.Method(typeof(NHotkeyManager), "GetFiringReleasedBinding", [typeof(string)])
+            ?.CreateDelegate<Func<NHotkeyManager, string, Action?>>();
+    private static readonly FieldInfo? LegacyReleasedBindings = GetReleasedBinding is null
+        ? AccessTools.Field(typeof(NHotkeyManager), "_hotkeyReleasedBindings") : null;
     private static (NTopBarDeckButton Deck, Control Anchor, NHoverTipSet Tooltip, Window Window)? _shown;
     private static (Key Keycode, bool CloseOnRelease)? _captured;
 
@@ -79,9 +87,22 @@ internal static class DeckCompositionShortcut
         return false;
     }
 
-    private static bool CanUseShortcut(NTopBarDeckButton deck) =>
-        deck.IsEnabled && deck.IsVisibleInTree() &&
-        NHotkeyManager.Instance?.GetFiringReleasedBinding(MegaInput.viewDeckAndTabLeft)?.Target == deck;
+    private static bool CanUseShortcut(NTopBarDeckButton deck)
+    {
+        if (!deck.IsEnabled || !deck.IsVisibleInTree() || NHotkeyManager.Instance is not { } hotkeys)
+        {
+            return false;
+        }
+        if (GetReleasedBinding is not null)
+        {
+            return GetReleasedBinding(hotkeys, MegaInput.viewDeckAndTabLeft)?.Target == deck;
+        }
+
+        // The earlier game dispatches the last registered action for a matching hotkey.
+        using var actionName = new StringName(MegaInput.viewDeckAndTabLeft);
+        return LegacyReleasedBindings?.GetValue(hotkeys) is Dictionary<StringName, List<Action>> bindings &&
+            bindings.TryGetValue(actionName, out var actions) && actions.Count > 0 && actions[^1].Target == deck;
+    }
 
     private static void Open(NTopBarDeckButton deck)
     {

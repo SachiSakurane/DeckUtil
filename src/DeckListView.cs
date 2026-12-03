@@ -514,7 +514,7 @@ internal sealed class DeckListView
             if (previewUpgrades && card.IsUpgradable)
             {
                 card = (CardModel)card.MutableClone();
-                card.UpgradeInternal(false);
+                DeckSearch.UpgradeForPreview(card);
             }
             var (typePath, tint) = DeckCardPropertyIcons.GetTypeIconStyle(card.Type);
             _typeIcon.Texture = GD.Load<Texture2D>(typePath);

@@ -32,6 +32,10 @@ internal static class DeckQuickFilters
     private const string JapaneseStatus = @"火傷|めまい|デブリ|感染|粘液|すす|毒素|虚無|負傷|誘い|決死の逃亡|衰微";
     private const string EnglishStatus = @"burn|dazed|debris|infection|slimed|soot|toxic|void|wound|beckon|frantic escape|wither|status cards?";
 
+    private static readonly HashSet<CardTag> MelodyTags = Enum.GetValues<CardTag>()
+        .Where(tag => tag.ToString() is "Cho" or "Wah" or "Ki").ToHashSet();
+    private static readonly CardTag? ShootTag = Enum.TryParse<CardTag>("Shoot", out var shootTag) ? shootTag : null;
+
     // Stable IDs keep the catalog separate from the order and selection used by a deck.
     internal enum Id
     {
@@ -152,10 +156,10 @@ internal static class DeckQuickFilters
     public static Entry[] Attach(HBoxContainer row, Font font, string energyIconPath,
         QuickFilterTooltip tooltip, Action<Entry, FilterMode, bool> toggleFilter)
     {
-        var entries = new Entry[DefaultOrder.Length];
-        for (int index = 0; index < DefaultOrder.Length; index++)
+        var entries = new List<Entry>(DefaultOrder.Length);
+        foreach (var id in DefaultOrder.Where(IsAvailableInGame))
         {
-            var definition = Array.Find(Catalog, item => item.Id == DefaultOrder[index])!;
+            var definition = Array.Find(Catalog, item => item.Id == id)!;
             string label = DeckText.Get($"filters.{definition.Id}");
             var (title, icon) = definition.Id switch
             {
@@ -169,9 +173,9 @@ internal static class DeckQuickFilters
                 visible: definition.Id is not (Id.Strike or Id.Ethereal or Id.Exhaust));
             var entry = new Entry(definition.Id, control, definition.English, definition.Japanese);
             control.Bind((mode, extend) => toggleFilter(entry, mode, extend));
-            entries[index] = entry;
+            entries.Add(entry);
         }
-        return entries;
+        return entries.ToArray();
     }
 
     internal static FilterButton AddButton(HBoxContainer row, Font font, QuickFilterTooltip? tooltip, string name,
@@ -274,8 +278,12 @@ internal static class DeckQuickFilters
         return DeckSearch.DescriptionMarkup.Replace(description, match => GetEffectIcon(match.Value));
     }
 
-    internal static IEnumerable<string> GetSearchTitles(bool japanese) =>
-        Catalog.Select(definition => DeckText.Get($"filters.{definition.Id}", japanese ? "jpn" : "eng"));
+    internal static IEnumerable<string> GetSearchTitles(string language) =>
+        Catalog.Where(definition => IsAvailableInGame(definition.Id))
+            .Select(definition => DeckText.Get($"filters.{definition.Id}", language));
+
+    private static bool IsAvailableInGame(Id id) =>
+        ShootTag.HasValue || id is not (Id.Melody or Id.Shoot or Id.SadnessJoy or Id.Aim);
 
     internal static string GetEffectIcon(string tag) =>
         !tag.StartsWith("[img", StringComparison.OrdinalIgnoreCase) ? "" :
@@ -306,8 +314,11 @@ internal static class DeckQuickFilters
         void SetMode(FilterMode mode);
     }
 
-    internal sealed class Entry(Id id, FilterButton control, Regex? englishPattern, Regex? japanesePattern) : Selection
+    internal sealed class Entry(Id id, FilterButton control, Regex? englishPattern, Regex? japanesePattern)
+        : Selection
     {
+        private Dictionary<string, Regex>? _localizedHighlights;
+
         public Button Button => control.Button;
         public string Title => control.Title;
         public Id Kind { get; } = id;
@@ -315,8 +326,22 @@ internal static class DeckQuickFilters
         {
             "eng" => englishPattern,
             "jpn" => japanesePattern,
-            _ => null,
+            _ => GetLocalizedHighlight(language),
         };
+
+        private Regex GetLocalizedHighlight(string language)
+        {
+            var patterns = _localizedHighlights ??= new();
+            if (!patterns.TryGetValue(language, out var pattern))
+            {
+                string localized = DeckText.Find($"search.highlight.{Kind}", language) ??
+                    DeckText.GetKeywordPattern(DeckText.Get($"filters.{Kind}", language), language);
+                // The game uses English per card when its localized description is missing.
+                pattern = CreatePattern(englishPattern is null ? localized : $"(?:{localized})|(?:{englishPattern})");
+                patterns.Add(language, pattern);
+            }
+            return pattern;
+        }
         public FilterMode Mode => control.Mode;
 
         public void SetMode(FilterMode mode) => control.SetMode(mode);
@@ -342,9 +367,9 @@ internal static class DeckQuickFilters
             Id.Stars => card.BaseStarCost > 0 || card.HasStarCostX || englishPattern!.IsMatch(description),
             Id.Osty => card.Tags.Contains(CardTag.OstyAttack) || englishPattern!.IsMatch(description),
             Id.Soul => card is Soul || englishPattern!.IsMatch(description),
-            Id.Melody => card.Tags.Any(tag => tag is CardTag.Cho or CardTag.Wah or CardTag.Ki) || englishPattern!.IsMatch(description),
-            Id.Shoot => card.Tags.Contains(CardTag.Shoot) || englishPattern!.IsMatch(description),
-            Id.SadnessJoy => card is Sadness or Joy || englishPattern!.IsMatch(description),
+            Id.Melody => card.Tags.Any(MelodyTags.Contains) || englishPattern!.IsMatch(description),
+            Id.Shoot => (ShootTag is { } tag && card.Tags.Contains(tag)) || englishPattern!.IsMatch(description),
+            Id.SadnessJoy => card.Id.Entry is "SADNESS" or "JOY" || englishPattern!.IsMatch(description),
             _ => englishPattern!.IsMatch(description),
         };
 

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using MegaCrit.Sts2.Core.Localization;
 
 namespace DeckUtil;
@@ -26,6 +27,19 @@ internal static class DeckText
 
     internal static string Format(string key, params object[] arguments) =>
         string.Format(CultureInfo.CurrentCulture, Get(key), arguments);
+
+    internal static string GetKeywordPattern(string term, string language)
+    {
+        string escaped = Regex.Escape(term);
+        return (language, term) switch
+        {
+            ("jpn", "毒") => "毒(?!素)",
+            ("jpn" or "zhs" or "zht" or "tha", _) => escaped,
+            ("kor", _) => $@"\b{escaped}(?:[은는이가을를와과의도만]|에게|에서|부터|까지)?\b",
+            ("ara", _) => $@"\b(?:ال)?{escaped}\b",
+            _ => $@"\b{escaped}\b",
+        };
+    }
 
     private static Dictionary<string, string> GetCatalog(string language)
     {
