@@ -24,7 +24,7 @@ internal static class DeckViewPersistence
     public static void Attach(NDeckViewScreen screen, Player player, List<SortingOrders> priority)
     {
         var session = Screens.GetValue(screen, _ => GetRunSession(player));
-        var restored = session.State.SortPriority.Where(Enum.IsDefined).Distinct().ToArray();
+        var restored = ReadSortPriority(session);
         if (restored.Length != 0)
         {
             priority.Clear();
@@ -35,6 +35,11 @@ internal static class DeckViewPersistence
             session.State.SortPriority = priority.ToArray();
         }
     }
+
+    public static IReadOnlyList<SortingOrders> GetSortPriority(Player player) => ReadSortPriority(GetRunSession(player));
+
+    private static SortingOrders[] ReadSortPriority(Session session) =>
+        session.State.SortPriority.Where(Enum.IsDefined).Distinct().ToArray();
 
     public static State ForScreen(NDeckViewScreen screen) => GetScreenSession(screen).State;
 

@@ -176,7 +176,7 @@ internal static class DeckSort
             () => DisplayCards(__instance));
         search.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         var settings = DeckSettings.Attach(__instance, row.GetParent<Control>(), font, fontSize,
-            () => DeckListView.Open(__instance, ____pile, ____grid, ____sortingPriority, font));
+            () => DeckListView.Open(__instance, ____pile, ____grid, ____sortingPriority));
         const float settingsSize = 42;
         const float settingsGap = 8;
         settings.AnchorLeft = settings.AnchorRight = 1;
@@ -190,7 +190,7 @@ internal static class DeckSort
         settings.FocusNeighborBottom = direction.FocusNeighborBottom;
         // The game's _Ready already drew the cards before the filter controls were attached.
         DeckSearch.InitializeCounts(__instance, ____cards, ____pile.Type, ____grid.IsShowingUpgrades);
-        DeckListView.AttachScreen(__instance, ____pile, ____grid, ____sortingPriority, font);
+        DeckListView.AttachScreen(__instance, ____pile, ____grid, ____sortingPriority);
 
         // The card grid already points to the original button for upward controller navigation.
         selector.FocusNeighborBottom = direction.FocusNeighborBottom;

@@ -5,13 +5,16 @@ using System.Linq;
 using System.Text.Json;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Localization.Fonts;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary;
+using MegaCrit.Sts2.Core.Runs;
 using MegaCrit.Sts2.Core.Saves;
 
 namespace DeckUtil;
@@ -22,6 +25,9 @@ internal sealed class DeckListView
     private const float RowHeight = 64;
     private const float RowGap = 4;
     private const int WindowWidth = 696;
+    private static readonly SortingOrders[] DefaultSort = [SortingOrders.Ascending];
+    private static readonly AccessTools.FieldRef<NRun, RunState> GetRunState =
+        AccessTools.FieldRefAccess<NRun, RunState>("_state");
     private static DeckListView? _active;
 
     private readonly Window _window = new()
@@ -37,79 +43,123 @@ internal sealed class DeckListView
         MaxSize = new Vector2I(WindowWidth, int.MaxValue),
         MaximizeDisabled = true,
     };
-    private readonly VBoxContainer _contents = new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+    private readonly VBoxContainer _contents = new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, Visible = false };
     private readonly List<CardRow> _rows = [];
     private readonly HashSet<CardModel> _observedCards = new(ReferenceEqualityComparer.Instance);
-    private readonly NRun _run;
-    private readonly CardPile _pile;
-    private readonly Font _font;
+    private readonly NGame _game;
+    private readonly ScrollContainer _scroll;
     private readonly Font _costFont;
     private readonly Texture2D _starIcon;
     private readonly Label _empty;
+    private NRun? _run;
+    private CardPile? _pile;
     private NDeckViewScreen? _screen;
     private NCardGrid? _grid;
-    private IReadOnlyList<SortingOrders> _priority = [SortingOrders.Ascending];
-    private IReadOnlyDictionary<SortingOrders, Func<CardModel, CardModel, int>> _comparers = null!;
+    private NCardGrid? _sortGrid;
+    private IReadOnlyList<SortingOrders> _priority = DefaultSort;
+    private Rect2I? _savedWindowBounds;
     private bool _refreshQueued;
 
-    private DeckListView(NRun run, CardPile pile, Font font)
+    private DeckListView(NGame game)
     {
-        _run = run;
-        _pile = pile;
-        _font = font;
+        _game = game;
         _costFont = GD.Load<Font>("res://themes/kreon_bold_shared.tres");
         _starIcon = GD.Load<Texture2D>("res://images/ui/combat/energy_star.png");
         var background = new ColorRect { Color = new Color("171622") };
         _window.AddChild(background);
         background.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        var scroll = new ScrollContainer
+        _scroll = new ScrollContainer
         {
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
         };
-        background.AddChild(scroll);
-        scroll.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        scroll.OffsetLeft = 12;
-        scroll.OffsetRight = -12;
-        scroll.OffsetTop = 8;
-        scroll.OffsetBottom = -8;
+        background.AddChild(_scroll);
+        _scroll.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _scroll.OffsetLeft = 12;
+        _scroll.OffsetRight = -12;
+        _scroll.OffsetTop = 8;
+        _scroll.OffsetBottom = -8;
         _contents.AddThemeConstantOverride("separation", (int)RowGap);
-        scroll.AddChild(_contents);
+        _scroll.AddChild(_contents);
         _empty = new Label
         {
-            Text = LocManager.Instance.Language == "jpn" ? "表示するカードがありません" : "No cards to display",
             HorizontalAlignment = HorizontalAlignment.Center,
         };
-        _empty.AddThemeFontOverride("font", font);
         _empty.AddThemeFontSizeOverride("font_size", 20);
         _contents.AddChild(_empty);
 
-        run.GetTree().Root.AddChild(_window);
+        RestoreWindowBounds();
+        game.GetTree().Root.AddChild(_window);
         _window.CloseRequested += OnWindowClosed;
-        _run.TreeExiting += Close;
-        _pile.ContentsChanged += QueueRefresh;
+        _window.TreeExiting += SaveWindowBounds;
+        _game.TreeExiting += Close;
     }
 
-    internal static void Open(NDeckViewScreen screen, CardPile pile, NCardGrid grid,
-        List<SortingOrders> priority, Font font, bool activate = true)
+    private void RestoreWindowBounds()
     {
-        if (NRun.Instance is not { } run)
+        _savedWindowBounds = DeckSettings.LoadListWindowBounds();
+        if (_savedWindowBounds is not { } bounds)
         {
             return;
         }
 
-        if (_active is { } view && view._pile != pile)
+        _window.Size = new Vector2I(WindowWidth, bounds.Size.Y);
+        var titleCenter = bounds.Position + new Vector2I(WindowWidth / 2, 0);
+        for (int screen = 0; screen < DisplayServer.GetScreenCount(); screen++)
         {
-            view.Close();
+            if (DisplayServer.ScreenGetUsableRect(screen).HasPoint(titleCenter))
+            {
+                _window.Position = bounds.Position;
+                return;
+            }
         }
-        var current = _active ??= new DeckListView(run, pile, font);
-        current.BindScreen(screen, grid, priority);
+
+        var usableArea = DisplayServer.ScreenGetUsableRect(DisplayServer.GetPrimaryScreen());
+        var remaining = usableArea.Size - _window.Size;
+        _window.Position = usableArea.Position + new Vector2I(Math.Max(0, remaining.X / 2), Math.Max(0, remaining.Y / 2));
+    }
+
+    private void SaveWindowBounds()
+    {
+        if (!_window.Visible || _window.IsEmbedded())
+        {
+            return;
+        }
+
+        var bounds = new Rect2I(_window.Position, _window.Size);
+        if (bounds != _savedWindowBounds && bounds.HasArea())
+        {
+            DeckSettings.SaveListWindowBounds(bounds);
+            _savedWindowBounds = bounds;
+        }
+    }
+
+    internal static void Open(NDeckViewScreen screen, CardPile pile, NCardGrid grid,
+        List<SortingOrders> priority)
+    {
+        if (NGame.Instance is not { } game || ShowWindow(game, activate: true) is not { } view)
+        {
+            return;
+        }
+
+        view.BindRun(game.CurrentRunNode);
+        view.BindScreen(screen, pile, grid, priority);
+    }
+
+    private static DeckListView? ShowWindow(NGame game, bool activate)
+    {
+        var current = _active ??= new DeckListView(game);
+        if (current._window.Visible)
+        {
+            return current;
+        }
+
         current._window.Show();
         if (current._window.IsEmbedded())
         {
             GD.PushError("[DeckUtil] Could not open the deck list as a native window.");
             current.Close();
-            return;
+            return null;
         }
         if (activate)
         {
@@ -117,27 +167,37 @@ internal sealed class DeckListView
         }
         else
         {
-            screen.GetWindow().GrabFocus();
+            game.GetWindow().GrabFocus();
         }
+        return current;
     }
 
     internal static void AttachScreen(NDeckViewScreen screen, CardPile pile, NCardGrid grid,
-        List<SortingOrders> priority, Font font)
+        List<SortingOrders> priority)
     {
-        if (_active is { } view && view._pile == pile)
+        if (_active is { } view)
         {
-            view.BindScreen(screen, grid, priority);
+            view.BindRun(view._game.CurrentRunNode);
+            view.BindScreen(screen, pile, grid, priority);
         }
-        else if (DeckSettings.ShowListWindow)
+    }
+
+    [HarmonyPostfix, HarmonyPatch(typeof(NSceneContainer), nameof(NSceneContainer.SetCurrentScene))]
+    private static void OnGameSceneChanged(NSceneContainer __instance)
+    {
+        if (NGame.Instance is not { } game || game.RootSceneContainer != __instance || !DeckSettings.ShowListWindow)
         {
-            Callable.From(() =>
+            return;
+        }
+        // The game can switch scenes while their parent is still adding or removing children.
+        Callable.From(() =>
+        {
+            if (GodotObject.IsInstanceValid(game) && game.IsInsideTree() && DeckSettings.ShowListWindow &&
+                ShowWindow(game, activate: false) is { } view)
             {
-                if (GodotObject.IsInstanceValid(screen) && screen.IsVisibleInTree() && DeckSettings.ShowListWindow)
-                {
-                    Open(screen, pile, grid, priority, font, activate: false);
-                }
-            }).CallDeferred();
-        }
+                view.BindRun(game.CurrentRunNode);
+            }
+        }).CallDeferred();
     }
 
     internal static void Hide() => _active?.Close();
@@ -159,7 +219,46 @@ internal sealed class DeckListView
         }
     }
 
-    private void BindScreen(NDeckViewScreen screen, NCardGrid grid, List<SortingOrders> priority)
+    private void BindRun(NRun? run)
+    {
+        if (_run == run)
+        {
+            return;
+        }
+        _run = run;
+        OnScreenClosed();
+        var player = run is null ? null : LocalContext.GetMe(GetRunState(run));
+        var restored = player is null ? DefaultSort : DeckViewPersistence.GetSortPriority(player);
+        _priority = restored.Count > 0 ? restored : DefaultSort;
+        BindPile(player?.Deck);
+    }
+
+    private void BindPile(CardPile? pile)
+    {
+        if (_pile == pile)
+        {
+            return;
+        }
+        if (_pile is not null)
+        {
+            _pile.ContentsChanged -= QueueRefresh;
+        }
+        foreach (var card in _observedCards)
+        {
+            WatchCard(card, false);
+        }
+        _observedCards.Clear();
+        _contents.Hide();
+        _scroll.ScrollVertical = 0;
+        _pile = pile;
+        if (pile is not null)
+        {
+            pile.ContentsChanged += QueueRefresh;
+            QueueRefresh();
+        }
+    }
+
+    private void BindScreen(NDeckViewScreen screen, CardPile pile, NCardGrid grid, List<SortingOrders> priority)
     {
         if (_screen != screen)
         {
@@ -172,7 +271,7 @@ internal sealed class DeckListView
         }
         _grid = grid;
         _priority = priority;
-        _comparers = DeckSortGroups.GetComparers(grid);
+        BindPile(pile);
         QueueRefresh();
     }
 
@@ -206,7 +305,11 @@ internal sealed class DeckListView
 
     private void Refresh()
     {
-        var deck = _pile.Cards;
+        if (_pile is not { } pile)
+        {
+            return;
+        }
+        var deck = pile.Cards;
         var deckCards = deck.ToHashSet<CardModel>(ReferenceEqualityComparer.Instance);
         _observedCards.RemoveWhere(card =>
         {
@@ -225,12 +328,17 @@ internal sealed class DeckListView
             }
         }
         var filtered = _screen is null ? null : DeckSearch.GetFilteredCards(_screen);
-        var cards = GroupCards(DeckSortGroups.SortList(filtered ?? deck, _priority, _comparers));
+        var comparers = DeckSortGroups.GetComparers(_grid ?? (_sortGrid ??= new NCardGrid()));
+        var cards = GroupCards(DeckSortGroups.SortList(filtered ?? deck, _priority, comparers));
         bool previewUpgrades = _grid?.IsShowingUpgrades == true;
+        string language = LocManager.Instance.Language;
+        var titleFont = FontManager.GetSubstituteFont(language, FontType.Bold) ?? _costFont;
+        _empty.Text = language == "jpn" ? "表示するカードがありません" : "No cards to display";
+        _empty.AddThemeFontOverride("font", titleFont);
         _empty.Visible = cards.Length == 0;
         while (_rows.Count < cards.Length)
         {
-            var row = new CardRow(_font, _costFont, _starIcon);
+            var row = new CardRow(_costFont, _starIcon);
             _rows.Add(row);
             _contents.AddChild(row.Panel);
         }
@@ -241,9 +349,10 @@ internal sealed class DeckListView
             if (row.Panel.Visible)
             {
                 var (card, count) = cards[index];
-                row.Update(card, count, previewUpgrades);
+                row.Update(card, count, previewUpgrades, titleFont);
             }
         }
+        _contents.Show();
     }
 
     private static (CardModel Card, int Count)[] GroupCards(IReadOnlyList<CardModel> cards) =>
@@ -294,14 +403,12 @@ internal sealed class DeckListView
         {
             return;
         }
+        SaveWindowBounds();
         _active = null;
         OnScreenClosed();
-        _run.TreeExiting -= Close;
-        _pile.ContentsChanged -= QueueRefresh;
-        foreach (var card in _observedCards)
-        {
-            WatchCard(card, false);
-        }
+        _game.TreeExiting -= Close;
+        BindPile(null);
+        _sortGrid?.Free();
         _window.Hide();
         _window.QueueFree();
     }
@@ -354,7 +461,7 @@ internal sealed class DeckListView
 
         public Panel Panel { get; } = new() { CustomMinimumSize = new Vector2(0, RowHeight) };
 
-        public CardRow(Font font, Font costFont, Texture2D starIcon)
+        public CardRow(Font costFont, Texture2D starIcon)
         {
             _starIcon = starIcon;
             _style.SetCornerRadiusAll(CornerRadius);
@@ -382,7 +489,6 @@ internal sealed class DeckListView
             (_star, _starText) = AddCost();
             _enchantment = AddTexture(contents, new Vector2(32, 32));
             _title = NewLabel(24);
-            _title.AddThemeFontOverride("font", font);
             _title.AddThemeColorOverride("font_outline_color", TitleOutline);
             _title.AddThemeConstantOverride("outline_size", 5);
             _title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
@@ -403,7 +509,7 @@ internal sealed class DeckListView
             }
         }
 
-        public void Update(CardModel card, int count, bool previewUpgrades)
+        public void Update(CardModel card, int count, bool previewUpgrades, Font titleFont)
         {
             if (previewUpgrades && card.IsUpgradable)
             {
@@ -415,6 +521,7 @@ internal sealed class DeckListView
             _typeIcon.SelfModulate = tint;
             _style.BgColor = BaseRowColor.Lerp(card.Pool.DeckEntryCardColor, 0.32f);
             _title.Text = count > 1 ? $"{count}x{card.Title}" : card.Title;
+            _title.AddThemeFontOverride("font", titleFont);
             _title.AddThemeColorOverride("font_color", card.IsUpgraded ? UpgradedColor : TextColor);
             Panel.AccessibilityName = $"{card.Type.ToLocString().GetFormattedText()} {_title.Text}";
 

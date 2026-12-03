@@ -15,6 +15,7 @@ internal static class DeckSettings
     private const string SummaryShortcutKey = "deck_summary_key";
     private const string SummaryToggleKey = "deck_summary_toggle";
     private const string ListWindowKey = "show_list_window";
+    private const string ListWindowBoundsKey = "list_window_bounds";
     private const int SortSeparatorsIndex = 0;
     private const int RightClickClearsFiltersIndex = 1;
     private const int SummaryShortcutIndex = 2;
@@ -38,6 +39,15 @@ internal static class DeckSettings
         _showListWindow = enabled;
         SaveValue(ListWindowKey, enabled);
     }
+
+    internal static Rect2I? LoadListWindowBounds()
+    {
+        var value = LoadValue(ListWindowBoundsKey, default);
+        var bounds = value.VariantType == Variant.Type.Rect2I ? value.AsRect2I() : default;
+        return bounds.HasArea() ? bounds : null;
+    }
+
+    internal static void SaveListWindowBounds(Rect2I bounds) => SaveValue(ListWindowBoundsKey, bounds);
 
     internal static Vector2 LoadToolboxPosition(Vector2 fallback)
     {
