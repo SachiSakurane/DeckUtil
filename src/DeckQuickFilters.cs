@@ -345,17 +345,8 @@ internal static class DeckQuickFilters
             _ => Pattern!.IsMatch(description),
         };
 
-        public void UpdateDisplay(bool available, int deckCount, int searchCount)
-        {
-            bool visible = deckCount > 0 && available;
-            if (!visible && Mode != FilterMode.None)
-            {
-                SetMode(FilterMode.None);
-            }
-            control.UpdateDisplay(visible, searchCount);
-        }
-
-        public void UpdateIcon(bool filtering) => control.UpdateIcon(filtering);
+        public void UpdateDisplay(bool visible, int matchingResults, int totalResults, bool filtering) =>
+            control.UpdateDisplay(visible, matchingResults, totalResults, filtering);
     }
 
     internal sealed class FilterButton(Button button, Label count, Control exclusionMark, string title, QuickFilterIcon.Textures textures)
@@ -387,8 +378,9 @@ internal static class DeckQuickFilters
             exclusionMark.Visible = mode == FilterMode.Exclude;
         }
 
-        public void UpdateIcon(bool filtering)
+        public void UpdateDisplay(bool visible, int matchingResults, int totalResults, bool filtering)
         {
+            Button.Visible = visible;
             Button.Icon = Mode switch
             {
                 FilterMode.Include => textures.Included,
@@ -396,12 +388,8 @@ internal static class DeckQuickFilters
                 _ when filtering => textures.Grayscale,
                 _ => textures.Normal,
             };
-        }
-
-        public void UpdateDisplay(bool visible, int searchCount)
-        {
-            Button.Visible = visible;
-            count.Text = searchCount.ToString(CultureInfo.InvariantCulture);
+            int countToDisplay = Mode == FilterMode.None ? matchingResults : totalResults;
+            count.Text = countToDisplay.ToString(CultureInfo.InvariantCulture);
             Button.AccessibilityName = Mode == FilterMode.Exclude
                 ? $"{(LocManager.Instance.Language == "jpn" ? "除外" : "Exclude")} {Title} ({count.Text})"
                 : $"{Title} ({count.Text})";

@@ -19,7 +19,8 @@ internal sealed class DeckCardPropertyIcons
     private readonly Action<CardFilterOption, FilterMode, bool> _toggleFilter;
     private readonly Func<CardFilterKey, FilterMode> _getMode;
     private readonly Dictionary<CardFilterKey, DeckQuickFilters.FilterButton> _buttons = [];
-    private readonly Dictionary<CardFilterKey, (int Deck, int Search)> _counts = [];
+    private readonly Dictionary<CardFilterKey, int> _deckCounts = [];
+    private readonly Dictionary<CardFilterKey, int> _resultCounts = [];
 
     public DeckCardPropertyIcons(Control screen, Font font, string energyIconPath,
         Action<CardFilterOption, FilterMode, bool> toggleFilter, Func<CardFilterKey, FilterMode> getMode)
@@ -38,9 +39,17 @@ internal sealed class DeckCardPropertyIcons
 
     public bool Contains(Node target) => _toolbox.Contains(target);
 
-    public void ResetCounts() => _counts.Clear();
+    public void ResetCounts()
+    {
+        _deckCounts.Clear();
+        _resultCounts.Clear();
+    }
 
-    public void CountCard(int cost, CardType type, bool matchesSearch)
+    public void CountDeckCard(int cost, CardType type) => CountCard(_deckCounts, cost, type);
+
+    public void CountResultCard(int cost, CardType type) => CountCard(_resultCounts, cost, type);
+
+    private static void CountCard(Dictionary<CardFilterKey, int> counts, int cost, CardType type)
     {
         if (cost is (>= 0 and <= 4) or DeckSortGroups.XCostKey)
         {
@@ -48,17 +57,13 @@ internal sealed class DeckCardPropertyIcons
         }
         Count(new CardFilterKey(CardFilterKind.Type, (int)type, ""));
 
-        void Count(CardFilterKey key)
-        {
-            var (deck, search) = _counts.GetValueOrDefault(key);
-            _counts[key] = (deck + 1, search + (matchesSearch ? 1 : 0));
-        }
+        void Count(CardFilterKey key) => counts[key] = counts.GetValueOrDefault(key) + 1;
     }
 
-    public void UpdateDisplay(bool filtering)
+    public void UpdateDisplay(int totalResults, bool filtering)
     {
         bool addedType = false;
-        foreach (var key in _counts.Keys.Where(key => key.Kind == CardFilterKind.Type))
+        foreach (var key in _deckCounts.Keys.Where(key => key.Kind == CardFilterKind.Type))
         {
             if (!_buttons.ContainsKey(key))
             {
@@ -76,7 +81,7 @@ internal sealed class DeckCardPropertyIcons
         }
         foreach (var (key, button) in _buttons)
         {
-            var (deck, search) = _counts.GetValueOrDefault(key);
+            int deck = _deckCounts.GetValueOrDefault(key);
             var mode = _getMode(key);
             if (button.Mode != mode || button.Button.ButtonPressed != (mode == FilterMode.Include))
             {
@@ -85,8 +90,7 @@ internal sealed class DeckCardPropertyIcons
             bool visible = key.Kind == CardFilterKind.Cost
                 ? key.Value is >= 0 and <= 3 || deck > 0
                 : deck > 0 || mode != FilterMode.None;
-            button.UpdateDisplay(visible, search);
-            button.UpdateIcon(filtering);
+            button.UpdateDisplay(visible, _resultCounts.GetValueOrDefault(key), totalResults, filtering);
         }
     }
 

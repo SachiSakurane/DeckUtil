@@ -291,9 +291,8 @@ internal static class DeckSearch
         var available = filters.Select(filter => filter.CanSelect(strikeAvailable, etherealAvailable, exhaustAvailable)).ToArray();
         var modes = filters.Select((filter, index) => available[index] ? filter.Mode : FilterMode.None).ToArray();
         var deckCounts = new int[filters.Length];
-        var searchCounts = new int[filters.Length];
-        var nonExcludedMatches = new List<CardModel>(cards.Count);
-        var filterMatches = new List<CardModel>(cards.Count);
+        var resultCounts = new int[filters.Length];
+        var candidates = new List<FilterCandidate>(cards.Count);
         session.AppliedFilters.Clear();
         session.PropertyIcons.ResetCounts();
         bool hasKeywords = session.CardFilters.Keys.Any(key => key.Kind == CardFilterKind.Keyword);
@@ -303,15 +302,16 @@ internal static class DeckSearch
             var (preview, upgraded) = PreparePreview(card, showUpgrades);
             string? description = !matchesName || !useEnglishEffects || hasKeywords ? RenderDescription(preview, pile, upgraded) : null;
             bool matchesSearch = matchesName || MatchesDescription(description!, query, japanese);
-            session.PropertyIcons.CountCard(DeckSortGroups.GetCostKey(preview), preview.Type, matchesSearch);
+            int cost = DeckSortGroups.GetCostKey(preview);
+            session.PropertyIcons.CountDeckCard(cost, preview.Type);
 
             string effects = DeckQuickFilters.GetEffectText(useEnglishEffects
                 ? RenderDescriptionInEnglish(preview, pile, upgraded)
                 : description!);
             bool hasCalculatedHits = preview.DynamicVars.ContainsKey("CalculatedHits");
-            List<DeckQuickFilters.Entry>? includedMatches = null;
+            List<int>? matchingEffects = null;
             List<string>? includedKeywords = null;
-            bool matchesMenuInclude = false;
+            int matchedIncludes = 0;
             bool matchesExcluded = false;
             for (int index = 0; index < filters.Length; index++)
             {
@@ -320,11 +320,11 @@ internal static class DeckSearch
                     deckCounts[index]++;
                     if (matchesSearch)
                     {
-                        searchCounts[index]++;
-                    }
-                    if (matchesSearch && modes[index] == FilterMode.Include)
-                    {
-                        (includedMatches ??= []).Add(filters[index]);
+                        (matchingEffects ??= []).Add(index);
+                        if (modes[index] == FilterMode.Include)
+                        {
+                            matchedIncludes++;
+                        }
                     }
                     matchesExcluded |= modes[index] == FilterMode.Exclude;
                 }
@@ -333,50 +333,72 @@ internal static class DeckSearch
             {
                 foreach (var filter in session.CardFilters.Values)
                 {
-                    if (filter.Matches(card, preview, description, japanese))
+                    if (filter.Mode == FilterMode.None || !filter.Matches(card, preview, description, japanese))
                     {
-                        if (filter.Mode == FilterMode.Exclude)
-                        {
-                            matchesExcluded = true;
-                            break;
-                        }
-                        matchesMenuInclude = true;
-                        if (filter.Key.Kind == CardFilterKind.Keyword)
-                        {
-                            (includedKeywords ??= []).Add(filter.Key.Query);
-                        }
+                        continue;
+                    }
+                    if (filter.Mode == FilterMode.Exclude)
+                    {
+                        matchesExcluded = true;
+                        break;
+                    }
+                    matchedIncludes++;
+                    if (filter.Key.Kind == CardFilterKind.Keyword)
+                    {
+                        (includedKeywords ??= []).Add(filter.Key.Query);
                     }
                 }
             }
             if (matchesSearch && !matchesExcluded)
             {
-                nonExcludedMatches.Add(card);
-                if (includedMatches is not null || matchesMenuInclude)
-                {
-                    filterMatches.Add(card);
-                }
-                if (includedMatches is not null || includedKeywords is not null)
-                {
-                    session.AppliedFilters[card] = (includedMatches, includedKeywords);
-                }
+                candidates.Add(new FilterCandidate(card, cost, preview.Type, matchedIncludes, matchingEffects, includedKeywords));
             }
         }
 
         for (int index = 0; index < filters.Length; index++)
         {
-            filters[index].UpdateDisplay(available[index], deckCounts[index], searchCounts[index]);
+            available[index] &= deckCounts[index] > 0;
+            if (!available[index] && filters[index].Mode != FilterMode.None)
+            {
+                filters[index].SetMode(FilterMode.None);
+            }
         }
         string searchText = query.Length == 0 ? "" : session.Search.Text.Trim();
         string[] included = session.Selections.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title).ToArray();
         string[] excluded = session.Selections.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => filter.Title).ToArray();
         session.AppliedHeading = SearchHeading.Create(searchText, included, excluded);
         bool filtering = session.AppliedHeading.Text.Length != 0;
-        foreach (var filter in filters)
+        var results = new List<CardModel>(candidates.Count);
+        foreach (var (card, cost, type, matchedIncludes, matchingEffects, keywords) in candidates)
         {
-            filter.UpdateIcon(filtering);
+            if (matchedIncludes != included.Length)
+            {
+                continue;
+            }
+            results.Add(card);
+            session.PropertyIcons.CountResultCard(cost, type);
+            List<DeckQuickFilters.Entry>? icons = null;
+            if (matchingEffects is not null)
+            {
+                foreach (int index in matchingEffects)
+                {
+                    resultCounts[index]++;
+                    if (modes[index] == FilterMode.Include)
+                    {
+                        (icons ??= []).Add(filters[index]);
+                    }
+                }
+            }
+            if (icons is not null || keywords is not null)
+            {
+                session.AppliedFilters[card] = (icons, keywords);
+            }
         }
-        session.PropertyIcons.UpdateDisplay(filtering);
-        var results = included.Length != 0 ? filterMatches : nonExcludedMatches;
+        for (int index = 0; index < filters.Length; index++)
+        {
+            filters[index].UpdateDisplay(available[index], resultCounts[index], results.Count, filtering);
+        }
+        session.PropertyIcons.UpdateDisplay(results.Count, filtering);
         session.NoResults.Visible = filtering && results.Count == 0;
         session.BottomLabel.BbcodeEnabled = filtering || session.DefaultBottomBbcode;
         session.BottomLabel.MouseFilter = filtering ? Control.MouseFilterEnum.Stop : session.DefaultBottomMouseFilter;
@@ -626,6 +648,9 @@ internal static class DeckSearch
         }
     }
 
+    private readonly record struct FilterCandidate(CardModel Card, int Cost, CardType Type, int MatchedIncludes,
+        List<int>? MatchingEffects, List<string>? Keywords);
+
     private sealed record SearchSession(LineEdit Search, ScrollContainer FilterStrip, Timer Delay, Label NoResults, RichTextLabel BottomLabel,
         DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards, DeckCardKeywordMenu CardMenu,
         DeckCardPropertyIcons PropertyIcons)
@@ -687,21 +712,22 @@ internal static class DeckSearch
 
         public static SearchHeading Create(string query, string[] included, string[] excluded)
         {
+            bool andSearch = included.Length + excluded.Length > 1;
             var text = new StringBuilder(query);
             if (included.Length != 0)
             {
                 if (text.Length != 0)
                 {
-                    text.Append(" + ");
+                    text.Append(andSearch ? " & " : " + ");
                 }
-                text.AppendJoin(" | ", included);
+                text.AppendJoin(" & ", included);
             }
             var exclusions = new List<SearchHighlightRange>(excluded.Length);
             foreach (string term in excluded)
             {
                 if (text.Length != 0)
                 {
-                    text.Append(" | ");
+                    text.Append(andSearch ? " & " : " | ");
                 }
                 int start = text.Length;
                 text.Append(term);
