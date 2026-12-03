@@ -98,27 +98,21 @@ internal sealed class DeckCardPropertyIcons
     {
         bool cost = key.Kind == CardFilterKind.Cost;
         var option = cost ? CardFilterOption.ForCost(key.Value) : CardFilterOption.ForType((CardType)key.Value);
-        string iconPath = cost ? _energyIconPath : (CardType)key.Value switch
-        {
-            CardType.Attack => IconFolder + "type_sort_attack.png",
-            CardType.Skill => IconFolder + "type_sort_skill.png",
-            CardType.Power => IconFolder + "type_sort_power.png",
-            CardType.Status => "res://images/packed/intents/intent_status_card.png",
-            _ => IconFolder + "type_sort_other.png",
-        };
+        var (iconPath, tint) = cost ? (_energyIconPath, (Color?)null) : GetTypeIconStyle((CardType)key.Value);
         string? glyph = cost ? CardFilterOption.GetCostText(key.Value) : null;
-        Color? tint = cost ? null : (CardType)key.Value switch
-        {
-            CardType.Attack => new Color("ff8178"),
-            CardType.Skill => new Color("71d8a3"),
-            CardType.Power => new Color("f5c55b"),
-            CardType.Status => new Color("92a6d5"),
-            _ => new Color("b884ed"),
-        };
         var row = cost ? _toolbox.CostRow : _toolbox.TypeRow;
         var button = DeckQuickFilters.AddButton(row, _font, null, $"DeckUtil{key.Kind}{key.Value}Filter",
             option.Title, GD.Load<Texture2D>(iconPath), visible: false, glyph: glyph, tint: tint);
         button.Bind((mode, extend) => _toggleFilter(option, mode, extend));
         return button;
     }
+
+    internal static (string Path, Color Tint) GetTypeIconStyle(CardType type) => type switch
+    {
+        CardType.Attack => (IconFolder + "type_sort_attack.png", new Color("ff8178")),
+        CardType.Skill => (IconFolder + "type_sort_skill.png", new Color("71d8a3")),
+        CardType.Power => (IconFolder + "type_sort_power.png", new Color("f5c55b")),
+        CardType.Status => ("res://images/packed/intents/intent_status_card.png", new Color("92a6d5")),
+        _ => (IconFolder + "type_sort_other.png", new Color("b884ed")),
+    };
 }

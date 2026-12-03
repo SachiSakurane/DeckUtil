@@ -14,20 +14,30 @@ internal static class DeckSettings
     private const string ToolboxPositionKey = "property_filter_toolbox_position";
     private const string SummaryShortcutKey = "deck_summary_key";
     private const string SummaryToggleKey = "deck_summary_toggle";
+    private const string ListWindowKey = "show_list_window";
     private const int SortSeparatorsIndex = 0;
     private const int RightClickClearsFiltersIndex = 1;
     private const int SummaryShortcutIndex = 2;
     private const int SummaryToggleIndex = 3;
+    private const int ListViewIndex = 4;
 
     private static bool? _showSortSeparators;
     private static bool? _rightClickClearsFilters;
     private static Key? _summaryShortcut;
     private static bool? _summaryToggle;
+    private static bool? _showListWindow;
 
     internal static bool ShowSortSeparators => _showSortSeparators ??= LoadBool(SortSeparatorsKey);
     internal static bool RightClickClearsFilters => _rightClickClearsFilters ??= LoadBool(RightClickClearsFiltersKey);
     internal static Key SummaryShortcut => _summaryShortcut ??= LoadSummaryShortcut();
     internal static bool SummaryToggle => _summaryToggle ??= LoadBool(SummaryToggleKey, fallback: false);
+    internal static bool ShowListWindow => _showListWindow ??= LoadBool(ListWindowKey, fallback: false);
+
+    internal static void SetShowListWindow(bool enabled)
+    {
+        _showListWindow = enabled;
+        SaveValue(ListWindowKey, enabled);
+    }
 
     internal static Vector2 LoadToolboxPosition(Vector2 fallback)
     {
@@ -38,7 +48,7 @@ internal static class DeckSettings
 
     internal static void SaveToolboxPosition(Vector2 position) => SaveValue(ToolboxPositionKey, position);
 
-    internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize)
+    internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize, System.Action openList)
     {
         bool japanese = LocManager.Instance.Language == "jpn";
         string settingsLabel = japanese ? "DeckUtilの設定" : "DeckUtil settings";
@@ -59,11 +69,12 @@ internal static class DeckSettings
         var menu = button.GetPopup();
         menu.AddThemeFontOverride("font", font);
         menu.AddThemeFontSizeOverride("font_size", fontSize);
-        menu.AddCheckItem(japanese ? "ソートのセパレータを表示" : "Show sort separators");
+        menu.AddCheckItem(japanese ? "セパレーターを表示" : "Show separators");
         menu.AddCheckItem(japanese ? "欄外の右クリックでフィルター解除" : "Right-click outside to clear filters");
         string shortcutLabel = japanese ? "デッキサマリーのキーを変更" : "Deck summary key";
         menu.AddItem(ShortcutMenuText());
         menu.AddCheckItem(japanese ? "デッキサマリーの表示をトグルにする" : "Toggle deck summary visibility");
+        menu.AddCheckItem(japanese ? "リストを別ウィンドウに表示" : "Show deck list in a separate window");
         var keyDialog = CreateSummaryKeyDialog(button, font, fontSize, japanese, shortcutLabel, key =>
         {
             _summaryShortcut = key;
@@ -78,6 +89,7 @@ internal static class DeckSettings
             menu.SetItemChecked(RightClickClearsFiltersIndex, RightClickClearsFilters);
             menu.SetItemText(SummaryShortcutIndex, ShortcutMenuText());
             menu.SetItemChecked(SummaryToggleIndex, SummaryToggle);
+            menu.SetItemChecked(ListViewIndex, ShowListWindow);
         };
         menu.IndexPressed += index =>
         {
@@ -108,6 +120,21 @@ internal static class DeckSettings
                 menu.SetItemChecked(SummaryToggleIndex, enabled);
                 SaveValue(SummaryToggleKey, enabled);
                 DeckCompositionShortcut.Close();
+            }
+            else if (index == ListViewIndex)
+            {
+                bool enabled = !ShowListWindow;
+                SetShowListWindow(enabled);
+                menu.SetItemChecked(ListViewIndex, enabled);
+                if (enabled)
+                {
+                    menu.Hide();
+                    openList();
+                }
+                else
+                {
+                    DeckListView.Hide();
+                }
             }
         };
         button.VisibilityChanged += () =>

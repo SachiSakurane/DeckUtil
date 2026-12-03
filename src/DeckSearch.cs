@@ -406,7 +406,8 @@ internal static class DeckSearch
         session.BottomLabel.Text = filtering
             ? $"[u]{clearHint}[/u]"
             : session.DefaultBottomText;
-        return filtering ? results : cards;
+        session.FilteredCards = filtering ? results : null;
+        return session.FilteredCards ?? cards;
     }
 
     internal static (string Query, IReadOnlyList<DeckQuickFilters.Entry> Filters, IReadOnlyList<string> Keywords) GetAppliedHighlights(
@@ -426,6 +427,9 @@ internal static class DeckSearch
 
     internal static SearchHeading GetAppliedHeading(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) ? session.AppliedHeading : SearchHeading.Empty;
+
+    internal static IReadOnlyList<CardModel>? GetFilteredCards(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) ? session.FilteredCards : null;
 
     internal static string? GetNameReading(string cardId) => JapaneseReadings.Value.GetValueOrDefault(cardId);
 
@@ -661,6 +665,7 @@ internal static class DeckSearch
         public string Query { get; set; } = "";
         public string AppliedQuery { get; set; } = "";
         public SearchHeading AppliedHeading { get; set; } = SearchHeading.Empty;
+        public IReadOnlyList<CardModel>? FilteredCards { get; set; }
         public Dictionary<CardFilterKey, CardMenuFilter> CardFilters { get; } = [];
         public IEnumerable<FilterSelection> Selections => Filters.Cast<FilterSelection>().Concat(CardFilters.Values);
         public Dictionary<CardModel, (List<DeckQuickFilters.Entry>? Icons, List<string>? Keywords)> AppliedFilters { get; } =
