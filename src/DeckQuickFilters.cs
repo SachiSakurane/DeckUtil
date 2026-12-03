@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Godot;
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Cards;
@@ -23,6 +24,14 @@ internal static class DeckQuickFilters
         @"\[img(?:=[^\]]*)?\][^\r\n\[]*_energy_icon\.png\[/img\]");
     private static readonly Regex StarIcon = CreatePattern(
         @"\[img(?:=[^\]]*)?\][^\r\n\[]*/star_icon\.png\[/img\]");
+    private const string Amount = @"(?:[+\-−]?[0-9０-９]+|[XＸ])";
+    private const string HitCount = @"(?:[2-9]|[1-9][0-9]+|X)";
+    private const string EnglishHitCount = @"(?:twice|" + HitCount + @" times)";
+    private const string NumberBefore = @"(?:" + Amount + @"[ \t]*)?";
+    private const string NumberAfter = @"(?:[ \t]*" + Amount + @")?";
+    private const string OrbCount = @"(?:[XＸ][+＋][0-9０-９]+|" + Amount + ")";
+    private const string JapaneseStatus = @"火傷|めまい|デブリ|感染|粘液|すす|毒素|虚無|負傷|誘い|決死の逃亡|衰微";
+    private const string EnglishStatus = @"burn|dazed|debris|infection|slimed|soot|toxic|void|wound|beckon|frantic escape|wither|status cards?";
 
     // Stable IDs keep the catalog separate from the order and selection used by a deck.
     internal enum Id
@@ -36,53 +45,60 @@ internal static class DeckQuickFilters
 
     private static readonly Id[] DefaultOrder =
     {
-        Id.AreaAttack, Id.MultiHit, Id.Block, Id.Draw, Id.Energy, Id.Vulnerable, Id.Weak, Id.Strike,
-        Id.Enchanted, Id.Upgraded, Id.Exhaust, Id.Strength, Id.HpLoss, Id.Discard, Id.Shiv, Id.Sly, Id.Poison, Id.Stars,
+        Id.Upgraded, Id.Enchanted, Id.AreaAttack, Id.MultiHit, Id.Block, Id.Draw, Id.Energy, Id.Vulnerable, Id.Weak, Id.Strike,
+        Id.Exhaust, Id.Strength, Id.HpLoss, Id.Discard, Id.Shiv, Id.Sly, Id.Poison, Id.Stars,
         Id.Forge, Id.Transform, Id.Ethereal, Id.Osty, Id.Summon, Id.Doom, Id.Soul, Id.Channel, Id.Status,
         Id.Melody, Id.Shoot, Id.SadnessJoy, Id.Aim,
     };
 
     private static readonly Definition BlockFilter = new(Id.Block, "ブロック", "Block", "images/ui/combat/block.png",
-        @"ブロック(?:を(?:(?:[2-9]|[1-9][0-9]+)回)?(?:得(?:る(?!たび|度|時|とき)|て|、)|与え|付与)|を維持)",
-        @"\b(?:gains?|gives?|grants?|provides?|keep)\b[^.!?;,]*?\bBlock\b(?! on your turn,|, deal)");
+        Capture(NumberBefore + "ブロック") + @"(?:を(?:(?:[2-9]|[1-9][0-9]+)回)?(?:得(?:る(?!たび|度|時|とき)|て|、)|与え|付与)|を維持)",
+        @"\b(?:gains?|gives?|grants?|provides?|keep)\b[^.!?;,]*?" +
+            Capture(NumberBefore + @"\bBlock\b") + @"(?! on your turn,|, deal)");
 
     private static readonly Definition[] Catalog =
     {
+        new(Id.Upgraded, "強化", "Upgraded", "images/atlases/power_atlas.sprites/regen_power.tres", null, null),
+        new(Id.Enchanted, "エンチャント", "Enchanted", "images/atlases/relic_atlas.sprites/mystic_lighter.tres", null, null),
         new(Id.AreaAttack, "全体攻撃", "Area attack", "images/atlases/power_atlas.sprites/adaptable_power.tres",
-            @"(?:すべて|全て)の敵を攻撃|(?:すべて|全て)の敵に[^。！？]*?ダメージを(?:\s*(?:[0-9]+|X)回)?(?:与|受)",
-            @"\b(?:damage\b[^.!?]*?\b(?:all enemies|every enemy)|(?:hits?|attacks?)\s+(?:all enemies|every enemy))\b"),
+            @"(?:すべて|全て)の敵を攻撃|" + Capture(@"(?:すべて|全て)の敵に") + @"[^。！？]*?" +
+                Capture(NumberBefore + "ダメージ") + @"を(?:\s*(?:[0-9]+|X)回)?(?:与|受)",
+            Capture(NumberBefore + @"\bdamage\b") + @"[^.!?]*?" + Capture(@"\b(?:all enemies|every enemy)\b") +
+                @"|\b(?:hits?|attacks?)\s+(?:all enemies|every enemy)\b"),
         new(Id.MultiHit, "連続攻撃", "Multi-hit", "images/atlases/power_atlas.sprites/sword_sage_power.tres",
-            @"ダメージを\s*(?:[2-9]|[1-9][0-9]+|X)回(?:与|攻撃)|(?:[2-9]|[1-9][0-9]+|X)回(?:ダメージを与|攻撃)|(?:同じ効果を|回数分、追加で)繰り返",
-            @"\b(?:damage\b[^.!?]*?(?:\btwice\b|\b(?:[2-9]|[1-9][0-9]+|X) times\b)|hits?\s+(?:twice|(?:[2-9]|[1-9][0-9]+|X) times)\b|repeat this (?:attack|effect) for each\b)"),
+            Capture(NumberBefore + @"ダメージを\s*" + HitCount + "回") + @"(?:与|攻撃)|" +
+                Capture(HitCount + "回") + @"(?:ダメージを与|攻撃)|(?:同じ効果を|回数分、追加で)繰り返",
+            Capture(NumberBefore + @"\bdamage\b") + @"[^.!?]*?" + Capture(@"\b" + EnglishHitCount + @"\b") +
+                @"|\bhits?\s+" + EnglishHitCount + @"\b|\brepeat this (?:attack|effect) for each\b"),
         BlockFilter,
         new(Id.Draw, "ドロー", "Draw", "images/atlases/power_atlas.sprites/draw_cards_next_turn_power.tres",
             @"(?:カードを(?:\s*[0-9X]+枚)?|[0-9X]+枚)\s*引(?:く(?!たび|度|とき|時|こと|枚数)|き(?!抜))",
             @"\bdraws?\s+(?:[0-9X]+\s+(?:additional\s+)?|a(?:n additional)?\s+|that many\s+|up to\s+[0-9X]+\s+)?cards?\b(?!\s+(?:you draw|fewer|less))"),
         new(Id.Energy, "エナジー", "Energy", null,
-            @"(?:⚡|エナジー)(?:\s*(?:と[^。！？、を]*?)?)を得(?:る(?!たび|とき|時)|て|、)",
-            @"\bgains?\s+(?:(?:an )?additional\s+)?(?:⚡|energy\b)"),
-        new(Id.Vulnerable, "弱体", "Vulnerable", null, "弱体", @"\bVulnerable\b"),
-        new(Id.Weak, "脱力", "Weak", null, "脱力", @"\bWeak\b"),
+            Capture(NumberBefore + @"(?:⚡+|エナジー)") + @"(?:\s*(?:と[^。！？、を]*?)?)を得(?:る(?!たび|とき|時)|て|、)",
+            @"\bgains?\s+(?:(?:an )?additional\s+)?" + Capture(@"⚡+|energy\b")),
+        new(Id.Vulnerable, "弱体", "Vulnerable", null, "弱体" + NumberAfter, NumberBefore + @"\bVulnerable\b"),
+        new(Id.Weak, "脱力", "Weak", null, "脱力" + NumberAfter, NumberBefore + @"\bWeak\b"),
         new(Id.Strike, "ストライク", "Strike", null, null, null),
-        new(Id.Enchanted, "エンチャント", "Enchanted", "images/atlases/relic_atlas.sprites/mystic_lighter.tres", null, null),
-        new(Id.Upgraded, "強化", "Upgraded", "images/atlases/power_atlas.sprites/regen_power.tres", null, null),
         new(Id.Exhaust, "廃棄", "Exhaust", "images/packed/combat_ui/exhaust_pile.png",
-            "廃棄", @"\bexhaust(?:s|ed|ing)?\b"),
+            @"(?:" + Amount + @"枚[ \t]*)?廃棄", @"\bexhaust(?:s|ed|ing)?\b" + NumberAfter),
         new(Id.Strength, "筋力", "Strength", "images/atlases/power_atlas.sprites/strength_power.tres",
-            "筋力", @"\bstrength\b"),
+            "筋力" + NumberAfter, NumberBefore + @"\bstrength\b"),
         new(Id.HpLoss, "HPを失う", "Lose HP", "images/atlases/relic_atlas.sprites/blood_vial.tres",
             @"(?<!最大)HPを[^。！？、を]{0,24}失(?:う|い|っ)",
-            @"\b(?:lose|loses|lost|losing)\b[^.!?,]{0,24}(?<!Max )\bHP\b"),
+            @"\b(?:lose|loses|lost|losing)\b[^.!?,]{0,24}?" + Capture(NumberBefore + @"(?<!Max )\bHP\b")),
         new(Id.Discard, "捨てる", "Discard", "images/packed/combat_ui/discard_pile.png",
-            @"捨て(?:る|た|て|られ)(?!札)", @"\bdiscard(?:s|ed|ing)?\b(?!\s+pile)"),
+            @"(?:" + Amount + @"枚[ \t]*)?捨て(?:る|た|て|られ)(?!札)",
+            @"\bdiscard(?:s|ed|ing)?\b(?!\s+pile)" + NumberAfter),
         new(Id.Shiv, "ナイフ", "Shiv", "images/atlases/power_atlas.sprites/infinite_blades_power.tres",
-            "ナイフ", @"\bshivs?\b"),
+            @"ナイフ(?:を?[ \t]*" + Amount + @"枚)?", NumberBefore + @"\bshivs?\b"),
         new(Id.Sly, "スライ", "Sly", "images/atlases/power_atlas.sprites/rebound_power.tres", "スライ", @"\bsly\b"),
         new(Id.Poison, "毒", "Poison", "images/atlases/power_atlas.sprites/poison_power.tres",
-            @"毒(?!素)", @"\bpoison(?:ed)?\b"),
-        new(Id.Stars, "スター", "Stars", "images/packed/sprite_fonts/star_icon.png", "★", "★"),
+            @"毒(?!素)" + NumberAfter, NumberBefore + @"\bpoison(?:ed)?\b"),
+        new(Id.Stars, "スター", "Stars", "images/packed/sprite_fonts/star_icon.png",
+            NumberBefore + "★+", NumberBefore + "★+"),
         new(Id.Forge, "鍛造", "Forge", "images/atlases/power_atlas.sprites/seeking_edge_power.tres",
-            "鍛造", @"\bforg(?:e|es|ed|ing)\b"),
+            "鍛造" + NumberAfter, @"\bforg(?:e|es|ed|ing)\b" + NumberAfter),
         new(Id.Transform, "変化", "Transform", "images/atlases/relic_atlas.sprites/pandoras_box.tres",
             @"変化(?:させ|する|した)", @"\btransform(?:s|ed|ing)?\b"),
         new(Id.Ethereal, "エセリアル", "Ethereal", "images/atlases/power_atlas.sprites/hex_power.tres",
@@ -90,26 +106,38 @@ internal static class DeckQuickFilters
         new(Id.Osty, "オスティ", "Osty", "images/atlases/relic_atlas.sprites/ostys_devotion.tres",
             "オスティ", @"\bosty\b"),
         new(Id.Summon, "召喚", "Summon", "images/atlases/power_atlas.sprites/summon_next_turn_power.tres",
-            "召喚", @"\bsummon(?:s|ed|ing)?\b"),
+            "召喚" + NumberAfter, @"\bsummon(?:s|ed|ing)?\b" + NumberAfter),
         new(Id.Doom, "破滅", "Doom", "images/atlases/power_atlas.sprites/doom_power.tres",
-            "破滅", @"\bdoom\b"),
+            "破滅" + NumberAfter, NumberBefore + @"\bdoom\b"),
         new(Id.Soul, "ソウル", "Soul", "images/atlases/relic_atlas.sprites/lost_soul.tres",
-            "ソウル", @"\bsouls?\b"),
+            @"ソウル(?:を?[ \t]*" + Amount + @"枚)?", NumberBefore + @"\bsouls?\b"),
         new(Id.Channel, "オーブ", "Orb", "images/orbs/lightning_orb.png",
-            @"(?:オーブ|ライトニング|フロスト|ダーク|プラズマ|グラス)[^。！？]{0,32}生成(?:する|し(?=[、。]))",
-            @"\bchannels?\b"),
+            @"オーブ(?:スロット)?(?:を?[ \t]*" + OrbCount + @"(?:個|つ|種類|回)?)?"
+            + @"|集中力" + NumberAfter
+            + @"|(?:" + OrbCount + @"回[ \t]*)?(?:解放|開放)"
+            + "|" + Capture(@"(?:ライトニング|フロスト|ダーク|プラズマ|グラス)(?:を?[ \t]*" + Amount + "個?)?")
+            + @"[^。！？]{0,32}生成(?:する|し(?=[、。]))",
+            @"\bchannels?\b" + NumberAfter + @"(?:[ \t]+(?:frost|lightning|dark|plasma|glass|orbs?)\b)?"
+            + @"|\bevok(?:e[sd]?|ing)\b(?:[ \t]+(?:frost|lightning|dark|plasma|glass)\b)?"
+            + "|" + NumberBefore + @"\b(?:focus|orbs?(?:[ \t]+slots?|[ \t]+(?:once|twice|" + OrbCount + @"[ \t]+times?))?)\b"),
         new(Id.Status, "状態異常", "Status cards", "images/packed/intents/intent_status_card.png",
-            @"(?:火傷|めまい|デブリ|感染|粘液|すす|毒素|虚無|負傷|誘い|決死の逃亡|衰微|状態異常)[^。！？、]{0,36}(?:加え|で満た|(?:作成|生成)(?:する(?!たび|時|とき)|し(?=[、。]|$)))|(?:を|から)[^。！？]{0,24}(?:火傷|めまい|デブリ|感染|粘液|すす|毒素|虚無|負傷|誘い|決死の逃亡|衰微)に\s*変化させ"
-            + @"|状態異常(?:カード)?を[^。！？、]{0,24}(?:(?:作成|生成|廃棄|プレイ)(?:する|した)|引(?:く|いた)|捨て(?:る|た))\s*(?:たび|時|とき|場合)",
-            @"\b(?:(?:add|adds|shuffle|shuffles|fill|fills)\b[^.!?]{0,80}|transforms?\b[^.!?]{0,80}\binto\s+(?:(?:a|an|one)\s+)?)(?:\b(?:burn|dazed|debris|infection|slimed|soot|toxic|void|wound|beckon|frantic escape|wither|status cards?)\b)"
-            + @"|\b(?:whenever|when|each time|every time|the first time|if)\b[^.!?,]{0,48}\b(?:creates?|created|draws?|drew|plays?|played|exhausts?|exhausted|discards?|discarded)\b[^.!?,]{0,24}\b(?:status(?: cards?)?|statuses)\b"),
+            Capture("(?:" + JapaneseStatus + "|状態異常)") + @"(?=" + Capture("を?" + Amount + "枚") + ")?"
+            + @"[^。！？、]{0,36}(?:加え|で満た|(?:作成|生成)(?:する(?!たび|時|とき)|し(?=[、。]|$)))"
+            + @"|(?:を|から)[^。！？]{0,24}" + Capture("(?:" + JapaneseStatus + ")") + @"に\s*変化させ"
+            + "|" + Capture(@"状態異常(?:カード)?") +
+                @"を[^。！？、]{0,24}(?:(?:作成|生成|廃棄|プレイ)(?:する|した)|引(?:く|いた)|捨て(?:る|た))\s*(?:たび|時|とき|場合)",
+            @"\b(?:(?:add|adds|shuffle|shuffles|fill|fills)\b[^.!?]{0,80}?|transforms?\b[^.!?]{0,80}\binto\s+(?:(?:a|an|one)\s+)?)"
+            + Capture(NumberBefore + @"\b(?:" + EnglishStatus + @")\b")
+            + @"|\b(?:whenever|when|each time|every time|the first time|if)\b[^.!?,]{0,48}\b(?:creates?|created|draws?|drew|plays?|played|exhausts?|exhausted|discards?|discarded)\b[^.!?,]{0,24}?"
+            + Capture(NumberBefore + @"\b(?:status(?: cards?)?|statuses)\b")),
         new(Id.Melody, "チョ・ワー・キ／旋律", "Cho, Wah, Ki & Melody", "images/atlases/relic_atlas.sprites/bone_flute.tres",
             @"旋律|「(?:チョ|ワー|キ)」", @"\bmelod(?:y|ies)\b|[“""'](?:cho|wah|ki)[”""']"),
         new(Id.Shoot, "矢を放つ", "Shoot", "images/packed/fool/arrow.png",
             @"矢を放(?:つ|ち|った)", @"\bshoot(?:s|ing)?\b"),
         new(Id.SadnessJoy, "悲しみ・喜び", "Sadness & Joy", "images/atlases/power_atlas.sprites/haunt_power.tres",
             "悲しみ|喜び", @"\b(?:sadness|joy)\b"),
-        new(Id.Aim, "弓力", "Aim", "images/packed/fool/bow.png", "弓力", @"\baim\b"),
+        new(Id.Aim, "弓力", "Aim", "images/packed/fool/bow.png",
+            "弓力" + NumberAfter, NumberBefore + @"\baim\b"),
     };
 
     public static Entry[] Attach(HBoxContainer row, Font font, bool japanese, string energyIconPath,
@@ -228,9 +256,12 @@ internal static class DeckQuickFilters
     public static string GetEffectText(string description)
     {
         // Preserve resource glyphs before stripping the remaining formatting and images.
-        var withEnergy = EnergyIcon.Replace(description, EnergyMarker);
-        return DeckSearch.DescriptionMarkup.Replace(StarIcon.Replace(withEnergy, "★"), "");
+        return DeckSearch.DescriptionMarkup.Replace(description, match => GetEffectIcon(match.Value));
     }
+
+    internal static string GetEffectIcon(string tag) =>
+        !tag.StartsWith("[img", StringComparison.OrdinalIgnoreCase) ? "" :
+        EnergyIcon.IsMatch(tag) ? EnergyMarker : StarIcon.IsMatch(tag) ? "★" : "";
 
     internal static bool MatchesBlockEffect(string effectText, bool japanese) =>
         (japanese ? BlockFilter.Japanese : BlockFilter.English)!.IsMatch(effectText);
@@ -247,6 +278,8 @@ internal static class DeckQuickFilters
     private static Regex CreatePattern(string pattern) =>
         new(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    private static string Capture(string pattern) => "(?<highlight>" + pattern + ")";
+
     private static (string, Texture2D) PowerDisplay(PowerModel power) => (power.Title.GetRawText(), power.Icon);
 
     internal sealed class Entry(Id id, Button button, Label count, Control exclusionMark, string title, QuickFilterIcon.Textures textures,
@@ -254,9 +287,11 @@ internal static class DeckQuickFilters
     {
         public Button Button { get; } = button;
         public string Title { get; } = title;
+        public Id Kind { get; } = id;
+        public Regex? Pattern { get; } = pattern;
         public FilterMode Mode { get; private set; }
 
-        public bool CanSelect(bool strikeAvailable, bool etherealAvailable, bool exhaustAvailable) => id switch
+        public bool CanSelect(bool strikeAvailable, bool etherealAvailable, bool exhaustAvailable) => Kind switch
         {
             Id.Strike => strikeAvailable,
             Id.Ethereal => etherealAvailable,
@@ -264,23 +299,23 @@ internal static class DeckQuickFilters
             _ => true,
         };
 
-        public bool Matches(CardModel card, string description, bool hasCalculatedHits) => id switch
+        public bool Matches(CardModel card, string description, bool hasCalculatedHits) => Kind switch
         {
             Id.Strike => card.Tags.Contains(CardTag.Strike),
             Id.Enchanted => card.Enchantment is not null,
             Id.Upgraded => card.IsUpgraded,
-            Id.MultiHit => hasCalculatedHits || pattern!.IsMatch(description),
-            Id.Exhaust => card.Keywords.Contains(CardKeyword.Exhaust) || pattern!.IsMatch(description),
-            Id.Sly => card.Keywords.Contains(CardKeyword.Sly) || pattern!.IsMatch(description),
-            Id.Ethereal => card.Keywords.Contains(CardKeyword.Ethereal) || pattern!.IsMatch(description),
-            Id.Shiv => card.Tags.Contains(CardTag.Shiv) || pattern!.IsMatch(description),
-            Id.Stars => card.BaseStarCost > 0 || card.HasStarCostX || pattern!.IsMatch(description),
-            Id.Osty => card.Tags.Contains(CardTag.OstyAttack) || pattern!.IsMatch(description),
-            Id.Soul => card is Soul || pattern!.IsMatch(description),
-            Id.Melody => card.Tags.Any(tag => tag is CardTag.Cho or CardTag.Wah or CardTag.Ki) || pattern!.IsMatch(description),
-            Id.Shoot => card.Tags.Contains(CardTag.Shoot) || pattern!.IsMatch(description),
-            Id.SadnessJoy => card is Sadness or Joy || pattern!.IsMatch(description),
-            _ => pattern!.IsMatch(description),
+            Id.MultiHit => hasCalculatedHits || Pattern!.IsMatch(description),
+            Id.Exhaust => card.Keywords.Contains(CardKeyword.Exhaust) || Pattern!.IsMatch(description),
+            Id.Sly => card.Keywords.Contains(CardKeyword.Sly) || Pattern!.IsMatch(description),
+            Id.Ethereal => card.Keywords.Contains(CardKeyword.Ethereal) || Pattern!.IsMatch(description),
+            Id.Shiv => card.Tags.Contains(CardTag.Shiv) || Pattern!.IsMatch(description),
+            Id.Stars => card.BaseStarCost > 0 || card.HasStarCostX || Pattern!.IsMatch(description),
+            Id.Osty => card.Tags.Contains(CardTag.OstyAttack) || Pattern!.IsMatch(description),
+            Id.Soul => card is Soul || Pattern!.IsMatch(description),
+            Id.Melody => card.Tags.Any(tag => tag is CardTag.Cho or CardTag.Wah or CardTag.Ki) || Pattern!.IsMatch(description),
+            Id.Shoot => card.Tags.Contains(CardTag.Shoot) || Pattern!.IsMatch(description),
+            Id.SadnessJoy => card is Sadness or Joy || Pattern!.IsMatch(description),
+            _ => Pattern!.IsMatch(description),
         };
 
         public void SetMode(FilterMode mode)
@@ -306,8 +341,9 @@ internal static class DeckQuickFilters
             }
             Button.Visible = visible;
             count.Text = searchCount.ToString(CultureInfo.InvariantCulture);
-            string prefix = Mode == FilterMode.Exclude ? "−" : "";
-            Button.AccessibilityName = $"{prefix}{Title} ({count.Text})";
+            Button.AccessibilityName = Mode == FilterMode.Exclude
+                ? $"{(LocManager.Instance.Language == "jpn" ? "除外" : "Exclude")} {Title} ({count.Text})"
+                : $"{Title} ({count.Text})";
         }
     }
 

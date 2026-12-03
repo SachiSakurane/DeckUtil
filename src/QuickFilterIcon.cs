@@ -8,6 +8,7 @@ internal static class QuickFilterIcon
 {
     private const int TextureSize = 72;
     private const int OutlineRadius = 3;
+    private const int Channels = 4;
     private static readonly Color OutlineColor = new("ffd27b");
     private static readonly Color ExcludeOutlineColor = new("ff7771");
     private static readonly ConditionalWeakTable<Texture2D, Textures> Cache = new();
@@ -45,8 +46,21 @@ internal static class QuickFilterIcon
         var center = new Vector2I((TextureSize - width) / 2, (TextureSize - height) / 2);
         padded.BlitRect(artwork, new Rect2I(0, 0, width, height), center);
         byte[] pixels = padded.GetData();
-        return new Textures(ImageTexture.CreateFromImage(padded), CreateOutlineTexture(pixels, OutlineColor),
-            CreateOutlineTexture(pixels, ExcludeOutlineColor));
+        var included = CreateOutlineTexture(pixels, OutlineColor);
+        var excluded = CreateOutlineTexture(pixels, ExcludeOutlineColor);
+        ConvertToGrayscale(pixels);
+        padded.SetData(TextureSize, TextureSize, false, Image.Format.Rgba8, pixels);
+        return new Textures(ImageTexture.CreateFromImage(padded), included, excluded);
+    }
+
+    private static void ConvertToGrayscale(byte[] pixels)
+    {
+        for (int index = 0; index < pixels.Length; index += Channels)
+        {
+            // Weight each color by its perceived brightness and keep the alpha channel intact.
+            byte gray = (byte)((2126 * pixels[index] + 7152 * pixels[index + 1] + 722 * pixels[index + 2] + 5000) / 10000);
+            pixels[index] = pixels[index + 1] = pixels[index + 2] = gray;
+        }
     }
 
     private static Texture2D CreateOutlineTexture(byte[] pixels, Color color)
@@ -58,13 +72,12 @@ internal static class QuickFilterIcon
 
     private static byte[] BuildOutline(byte[] source, int width, int height, Color outlineColor)
     {
-        const int channels = 4;
         var pixels = (byte[])source.Clone();
         for (int y = 0; y < height; y++)
         {
             for (int x = 0; x < width; x++)
             {
-                int index = (y * width + x) * channels;
+                int index = (y * width + x) * Channels;
                 if (source[index + 3] == byte.MaxValue)
                 {
                     continue;
@@ -77,7 +90,7 @@ internal static class QuickFilterIcon
                     {
                         if (dx * dx + dy * dy <= OutlineRadius * OutlineRadius)
                         {
-                            int sample = ((y + dy) * width + x + dx) * channels + 3;
+                            int sample = ((y + dy) * width + x + dx) * Channels + 3;
                             alpha = Math.Max(alpha, source[sample]);
                         }
                     }
