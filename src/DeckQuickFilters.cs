@@ -42,6 +42,10 @@ internal static class DeckQuickFilters
         Id.Melody, Id.Shoot, Id.SadnessJoy, Id.Aim,
     };
 
+    private static readonly Definition BlockFilter = new(Id.Block, "ブロック", "Block", "images/ui/combat/block.png",
+        @"ブロック(?:を(?:(?:[2-9]|[1-9][0-9]+)回)?(?:得(?:る(?!たび|度|時|とき)|て|、)|与え|付与)|を維持)",
+        @"\b(?:gains?|gives?|grants?|provides?|keep)\b[^.!?;,]*?\bBlock\b(?! on your turn,|, deal)");
+
     private static readonly Definition[] Catalog =
     {
         new(Id.AreaAttack, "全体攻撃", "Area attack", "images/atlases/power_atlas.sprites/adaptable_power.tres",
@@ -50,9 +54,7 @@ internal static class DeckQuickFilters
         new(Id.MultiHit, "連続攻撃", "Multi-hit", "images/atlases/power_atlas.sprites/sword_sage_power.tres",
             @"ダメージを\s*(?:[2-9]|[1-9][0-9]+|X)回(?:与|攻撃)|(?:[2-9]|[1-9][0-9]+|X)回(?:ダメージを与|攻撃)|(?:同じ効果を|回数分、追加で)繰り返",
             @"\b(?:damage\b[^.!?]*?(?:\btwice\b|\b(?:[2-9]|[1-9][0-9]+|X) times\b)|hits?\s+(?:twice|(?:[2-9]|[1-9][0-9]+|X) times)\b|repeat this (?:attack|effect) for each\b)"),
-        new(Id.Block, "ブロック", "Block", "images/ui/combat/block.png",
-            @"ブロック(?:を(?:(?:[2-9]|[1-9][0-9]+)回)?(?:得(?:る(?!たび|度|時|とき)|て|、)|与え|付与)|を維持)",
-            @"\b(?:gains?|gives?|grants?|provides?|keep)\b[^.!?;,]*?\bBlock\b(?! on your turn,|, deal)"),
+        BlockFilter,
         new(Id.Draw, "ドロー", "Draw", "images/atlases/power_atlas.sprites/draw_cards_next_turn_power.tres",
             @"(?:カードを(?:\s*[0-9X]+枚)?|[0-9X]+枚)\s*引(?:く(?!たび|度|とき|時|こと|枚数)|き(?!抜))",
             @"\bdraws?\s+(?:[0-9X]+\s+(?:additional\s+)?|a(?:n additional)?\s+|that many\s+|up to\s+[0-9X]+\s+)?cards?\b(?!\s+(?:you draw|fewer|less))"),
@@ -229,6 +231,9 @@ internal static class DeckQuickFilters
         var withEnergy = EnergyIcon.Replace(description, EnergyMarker);
         return DeckSearch.DescriptionMarkup.Replace(StarIcon.Replace(withEnergy, "★"), "");
     }
+
+    internal static bool MatchesBlockEffect(string effectText, bool japanese) =>
+        (japanese ? BlockFilter.Japanese : BlockFilter.English)!.IsMatch(effectText);
 
     public static bool IsStrikeAvailable(IReadOnlyList<RelicModel> relics, IReadOnlyList<CardModel> cards) =>
         relics.Any(relic => relic is StrikeDummy or FakeStrikeDummy) || cards.Any(card => card is PerfectedStrike);

@@ -19,8 +19,8 @@ namespace DeckUtil;
 [HarmonyPatch(typeof(NCardGrid))]
 internal static class DeckSortGroups
 {
-    private const int XCostKey = -2;
-    private const int UnplayableCostKey = -1;
+    internal const int XCostKey = -2;
+    internal const int UnplayableCostKey = -1;
     private const int UnknownAcquisition = int.MinValue;
     private const int StarterGroup = 0;
     private const float GridTopPadding = 80;
@@ -328,7 +328,7 @@ internal static class DeckSortGroups
         }
     }
 
-    private static int GetCostKey(CardModel card)
+    internal static int GetCostKey(CardModel card)
     {
         var energy = card.EnergyCost;
         if (energy.CostsX)

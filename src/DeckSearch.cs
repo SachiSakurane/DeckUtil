@@ -296,6 +296,15 @@ internal static class DeckSearch
     private static string RenderDescription(CardModel preview, PileType pile, bool upgraded) =>
         upgraded ? preview.GetDescriptionForUpgradePreview() : preview.GetDescriptionForPile(pile, null);
 
+    internal static bool HasDeckBlockEffect(CardModel card, string language)
+    {
+        var (preview, upgraded) = PreparePreview(card, showUpgrades: false);
+        string description = language is "jpn" or "eng"
+            ? RenderDescription(preview, PileType.Deck, upgraded)
+            : RenderDescriptionInEnglish(preview, PileType.Deck, upgraded);
+        return DeckQuickFilters.MatchesBlockEffect(DeckQuickFilters.GetEffectText(description), language == "jpn");
+    }
+
     private static string RenderDescriptionInEnglish(CardModel preview, PileType pile, bool upgraded)
     {
         var localization = LocManager.Instance;
