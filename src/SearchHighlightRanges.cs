@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -12,7 +13,7 @@ internal static class SearchHighlightRanges
 {
     private static readonly Regex UpgradeSuffix = new(@"\+\d*$", RegexOptions.CultureInvariant);
 
-    public static IReadOnlyList<SearchHighlightRange> ForTitle(string source, string query, string? reading)
+    public static List<SearchHighlightRange> ForTitle(string source, string query, string? reading)
     {
         var projection = Project(source, skipMarkup: false);
         var marks = new bool[projection.Text.Length];
@@ -31,8 +32,12 @@ internal static class SearchHighlightRanges
         return matches;
     }
 
-    public static IReadOnlyList<SearchHighlightRange> ForDescription(string source, string query, bool japanese)
+    public static List<SearchHighlightRange> ForDescription(string source, string query, bool japanese)
     {
+        if (query.Length == 0)
+        {
+            return [];
+        }
         var projection = Project(source, skipMarkup: true);
         var marks = new bool[projection.Text.Length];
         MarkMatches(projection.Text, query, marks);
@@ -43,13 +48,75 @@ internal static class SearchHighlightRanges
         return ToSourceRanges(projection, marks);
     }
 
-    private static Projection Project(string source, bool skipMarkup)
+    public static List<SearchHighlightRange> ForEffects(string source, Regex pattern)
+    {
+        var projection = Project(source, skipMarkup: true, effects: true);
+        var marks = new bool[projection.Text.Length];
+        foreach (Match match in pattern.Matches(projection.Text))
+        {
+            var highlights = match.Groups["highlight"].Captures;
+            if (highlights.Count == 0)
+            {
+                Array.Fill(marks, true, match.Index, match.Length);
+                continue;
+            }
+
+            int previousEnd = -1;
+            foreach (Capture highlight in highlights)
+            {
+                int start = highlight.Index;
+                if (previousEnd >= 0 && start >= previousEnd &&
+                    projection.Text.AsSpan(previousEnd, start - previousEnd).Trim(" \t").IsEmpty)
+                {
+                    start = previousEnd;
+                }
+                previousEnd = highlight.Index + highlight.Length;
+                Array.Fill(marks, true, start, previousEnd - start);
+            }
+        }
+        return ToSourceRanges(projection, marks);
+    }
+
+    public static SearchHighlightRange ForUpgradeSuffix(string title)
+    {
+        var suffix = UpgradeSuffix.Match(title);
+        return new SearchHighlightRange(suffix.Success ? suffix.Index : 0, title.Length);
+    }
+
+    public static List<SearchHighlightRange> Merge(IEnumerable<SearchHighlightRange> ranges)
+    {
+        var merged = new List<SearchHighlightRange>();
+        foreach (var range in ranges.OrderBy(range => range.Start))
+        {
+            if (merged.Count != 0 && range.Start <= merged[^1].End)
+            {
+                var previous = merged[^1];
+                merged[^1] = new SearchHighlightRange(previous.Start, Math.Max(previous.End, range.End));
+            }
+            else
+            {
+                merged.Add(range);
+            }
+        }
+        return merged;
+    }
+
+    private static Projection Project(string source, bool skipMarkup, bool effects = false)
     {
         var text = new StringBuilder(source.Length);
         var sourceRanges = new List<SearchHighlightRange>(source.Length);
 
         void Append(int start, int end)
         {
+            if (effects)
+            {
+                text.Append(source, start, end - start);
+                for (int index = start; index < end; index++)
+                {
+                    sourceRanges.Add(new SearchHighlightRange(index, index + 1));
+                }
+                return;
+            }
             while (start < end)
             {
                 var rest = source.AsSpan(start, end - start);
@@ -71,6 +138,15 @@ internal static class SearchHighlightRanges
             {
                 Append(offset, tag.Index);
                 offset = tag.Index + tag.Length;
+                if (effects)
+                {
+                    string icon = DeckQuickFilters.GetEffectIcon(tag.Value);
+                    text.Append(icon);
+                    for (int index = 0; index < icon.Length; index++)
+                    {
+                        sourceRanges.Add(new SearchHighlightRange(tag.Index, offset));
+                    }
+                }
             }
         }
         Append(offset, source.Length);

@@ -199,6 +199,7 @@ internal static class DeckSearch
         var searchCounts = new int[filters.Length];
         var nonExcludedMatches = new List<CardModel>(cards.Count);
         var filterMatches = new List<CardModel>(cards.Count);
+        session.AppliedFilters.Clear();
         foreach (var card in cards)
         {
             bool matchesName = query.Length == 0 || MatchesName(card.Title, card.Id.Entry, query, japanese);
@@ -210,7 +211,7 @@ internal static class DeckSearch
                 ? RenderDescriptionInEnglish(preview, pile, upgraded)
                 : description!);
             bool hasCalculatedHits = preview.DynamicVars.ContainsKey("CalculatedHits");
-            bool matchesIncluded = false;
+            List<DeckQuickFilters.Entry>? includedMatches = null;
             bool matchesExcluded = false;
             for (int index = 0; index < filters.Length; index++)
             {
@@ -221,16 +222,20 @@ internal static class DeckSearch
                     {
                         searchCounts[index]++;
                     }
-                    matchesIncluded |= modes[index] == FilterMode.Include;
+                    if (matchesSearch && modes[index] == FilterMode.Include)
+                    {
+                        (includedMatches ??= []).Add(filters[index]);
+                    }
                     matchesExcluded |= modes[index] == FilterMode.Exclude;
                 }
             }
             if (matchesSearch && !matchesExcluded)
             {
                 nonExcludedMatches.Add(card);
-                if (matchesIncluded)
+                if (includedMatches is not null)
                 {
                     filterMatches.Add(card);
+                    session.AppliedFilters[card] = includedMatches;
                 }
             }
         }
@@ -250,8 +255,19 @@ internal static class DeckSearch
         return filtering ? results : cards;
     }
 
-    internal static string GetAppliedQuery(NDeckViewScreen screen) =>
-        Sessions.TryGetValue(screen, out var session) ? session.AppliedQuery : "";
+    internal static (string Query, IReadOnlyList<DeckQuickFilters.Entry> Filters) GetAppliedHighlights(
+        NDeckViewScreen screen, CardModel card, CardModel? baseCard)
+    {
+        if (!Sessions.TryGetValue(screen, out var session))
+        {
+            return ("", []);
+        }
+        if (!session.AppliedFilters.TryGetValue(card, out var matches) && baseCard is not null)
+        {
+            session.AppliedFilters.TryGetValue(baseCard, out matches);
+        }
+        return (session.AppliedQuery, matches is null ? [] : matches);
+    }
 
     internal static string GetAppliedHeading(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) ? session.AppliedHeading : "";
@@ -396,5 +412,7 @@ internal static class DeckSearch
         public string Query { get; set; } = "";
         public string AppliedQuery { get; set; } = "";
         public string AppliedHeading { get; set; } = "";
+        public Dictionary<CardModel, List<DeckQuickFilters.Entry>> AppliedFilters { get; } =
+            new(ReferenceEqualityComparer.Instance);
     }
 }
