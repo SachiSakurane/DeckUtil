@@ -20,9 +20,12 @@ namespace DeckUtil;
 [HarmonyPatch(typeof(NTopBarDeckButton), "OnFocus")]
 internal static class DeckCompositionTooltip
 {
+    internal const int TextOutlineSize = 2;
+    internal static readonly Color TextOutlineColor = new("10141d");
     private const string BlockSkillColor = "328AC4";
-    private const int BarHeight = 20;
-    private const int TooltipFontIncrease = 2;
+    private const int BarHeight = 26;
+    private const int TooltipFontIncrease = 6;
+    private const int HeadingFontSize = 22;
 
     private static readonly FieldInfo? PileField = AccessTools.Field(typeof(NTopBarDeckButton), "_pile");
 
@@ -58,9 +61,13 @@ internal static class DeckCompositionTooltip
             if (tooltip.FindChild("Title", owned: false) is Godot.Label title)
             {
                 title.AddThemeFontSizeOverride("font_size", title.GetThemeFontSize("font_size") + TooltipFontIncrease);
+                title.AddThemeColorOverride("font_outline_color", TextOutlineColor);
+                title.AddThemeConstantOverride("outline_size", TextOutlineSize);
             }
             description.AddThemeFontSizeOverride("normal_font_size",
                 description.GetThemeFontSize("normal_font_size") + TooltipFontIncrease);
+            description.AddThemeColorOverride("font_outline_color", TextOutlineColor);
+            description.AddThemeConstantOverride("outline_size", TextOutlineSize);
             SetComposition(description, pile.Cards);
         }
 
@@ -158,8 +165,10 @@ internal static class DeckCompositionTooltip
         section.AddThemeConstantOverride("separation", 2);
         var label = new Godot.Label { Text = heading, MouseFilter = Control.MouseFilterEnum.Ignore };
         label.AddThemeFontOverride("font", font);
-        label.AddThemeFontSizeOverride("font_size", 18);
+        label.AddThemeFontSizeOverride("font_size", HeadingFontSize);
         label.AddThemeColorOverride("font_color", new Color("E8B763"));
+        label.AddThemeColorOverride("font_outline_color", TextOutlineColor);
+        label.AddThemeConstantOverride("outline_size", TextOutlineSize);
         section.AddChild(label);
         return section;
     }
@@ -179,7 +188,7 @@ internal static class DeckCompositionTooltip
 
     private static void AddBlockCount(Panel bar, HBoxContainer segments, ColorRect segment, Font font, string text)
     {
-        const int fontSize = 14;
+        const int fontSize = 18;
         float width = font.GetStringSize(text, fontSize: fontSize).X;
         var overlay = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
         bar.AddChild(overlay);
@@ -193,8 +202,8 @@ internal static class DeckCompositionTooltip
             float x = Mathf.Clamp(centered, 4, Mathf.Max(4, overlay.Size.X - width - 4));
             float baseline = (overlay.Size.Y - font.GetHeight(fontSize)) * 0.5f + font.GetAscent(fontSize);
             var position = new Vector2(x, baseline);
-            overlay.DrawStringOutline(font, position, text, fontSize: fontSize, size: 2,
-                modulate: new Color(0.09f, 0.14f, 0.2f, 0.85f));
+            overlay.DrawStringOutline(font, position, text, fontSize: fontSize, size: TextOutlineSize,
+                modulate: TextOutlineColor);
             overlay.DrawString(font, position, text, fontSize: fontSize, modulate: Colors.White);
         };
     }
@@ -202,7 +211,7 @@ internal static class DeckCompositionTooltip
     private static Control CreateCountRow(Font font, HBoxContainer segments,
         IReadOnlyList<(ColorRect First, ColorRect Last, string Text, Color Color)> counts)
     {
-        const int fontSize = 18;
+        const int fontSize = 22;
         const float gap = 4;
         var widths = counts.Select(item => Mathf.Ceil(font.GetStringSize(item.Text, fontSize: fontSize).X)).ToArray();
         float minimumWidth = widths.Sum() + gap * (counts.Count - 1);
@@ -226,7 +235,10 @@ internal static class DeckCompositionTooltip
                 // Keep each count near its segment while reserving space for the counts to its right.
                 float centered = (first.Position.X + last.Position.X + last.Size.X - width) * 0.5f;
                 float x = Mathf.Clamp(centered, leftEdge, row.Size.X - remainingWidth);
-                row.DrawString(font, new Vector2(x, baseline), text, fontSize: fontSize, modulate: color);
+                var position = new Vector2(x, baseline);
+                row.DrawStringOutline(font, position, text, fontSize: fontSize, size: TextOutlineSize,
+                    modulate: TextOutlineColor);
+                row.DrawString(font, position, text, fontSize: fontSize, modulate: color);
                 leftEdge = x + width + gap;
                 remainingWidth -= width + gap;
             }

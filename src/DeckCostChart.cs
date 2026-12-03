@@ -9,7 +9,7 @@ namespace DeckUtil;
 
 internal static class DeckCostChart
 {
-    private const int LabelSize = 16;
+    private const int LabelSize = 20;
     private const float BarHeight = 72;
     private static readonly Color TextColor = new("FFF6E2");
     private static readonly Color AccentColor = new("E8B763");
@@ -48,6 +48,9 @@ internal static class DeckCostChart
                 DeckSortGroups.UnplayableCostKey => "—",
                 _ => cost.ToString(CultureInfo.InvariantCulture),
             };
+            string countText = count.ToString(CultureInfo.InvariantCulture);
+            float countWidth = font.GetStringSize(countText, fontSize: LabelSize).X;
+            float labelWidth = font.GetStringSize(name, fontSize: LabelSize).X;
             var column = new VBoxContainer
             {
                 SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
@@ -57,7 +60,7 @@ internal static class DeckCostChart
             columns.AddChild(column);
             var plot = new Control
             {
-                CustomMinimumSize = new Vector2(0, baseline),
+                CustomMinimumSize = new Vector2(Mathf.Ceil(countWidth) + 4, baseline),
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
             column.AddChild(plot);
@@ -67,17 +70,17 @@ internal static class DeckCostChart
                 HorizontalAlignment = HorizontalAlignment.Center,
                 MouseFilter = Control.MouseFilterEnum.Ignore,
                 CustomMinimumSize = new Vector2(
-                    Mathf.Min(110, Mathf.Ceil(font.GetStringSize(name, fontSize: LabelSize).X) + 4), 0),
+                    Mathf.Min(110, Mathf.Ceil(labelWidth) + 4), 0),
                 TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             };
             costLabel.AddThemeFontOverride("font", font);
             costLabel.AddThemeFontSizeOverride("font_size", LabelSize);
             costLabel.AddThemeColorOverride("font_color", TextColor);
+            costLabel.AddThemeColorOverride("font_outline_color", DeckCompositionTooltip.TextOutlineColor);
+            costLabel.AddThemeConstantOverride("outline_size", DeckCompositionTooltip.TextOutlineSize);
             column.AddChild(costLabel);
 
             float height = maxCount == 0 ? 0 : BarHeight * count / maxCount;
-            string countText = count.ToString(CultureInfo.InvariantCulture);
-            float countWidth = font.GetStringSize(countText, fontSize: LabelSize).X;
             float ascent = font.GetAscent(LabelSize);
             plot.Resized += plot.QueueRedraw;
             plot.Draw += () =>
@@ -88,8 +91,10 @@ internal static class DeckCostChart
                 {
                     plot.DrawStyleBox(barStyle, new Rect2((plot.Size.X - width) * 0.5f, top, width, height));
                 }
-                plot.DrawString(font, new Vector2((plot.Size.X - countWidth) * 0.5f, top - countHeight - 3 + ascent),
-                    countText, fontSize: LabelSize, modulate: TextColor);
+                var position = new Vector2((plot.Size.X - countWidth) * 0.5f, top - countHeight - 3 + ascent);
+                plot.DrawStringOutline(font, position, countText, fontSize: LabelSize,
+                    size: DeckCompositionTooltip.TextOutlineSize, modulate: DeckCompositionTooltip.TextOutlineColor);
+                plot.DrawString(font, position, countText, fontSize: LabelSize, modulate: TextColor);
             };
         }
         return columns;

@@ -11,14 +11,22 @@ internal static class DeckSettings
     private const string Section = "deck_view";
     private const string SortSeparatorsKey = "show_sort_separators";
     private const string RightClickClearsFiltersKey = "right_click_clears_filters";
+    private const string SummaryShortcutKey = "deck_summary_key";
+    private const string SummaryToggleKey = "deck_summary_toggle";
     private const int SortSeparatorsIndex = 0;
     private const int RightClickClearsFiltersIndex = 1;
+    private const int SummaryShortcutIndex = 2;
+    private const int SummaryToggleIndex = 3;
 
     private static bool? _showSortSeparators;
     private static bool? _rightClickClearsFilters;
+    private static Key? _summaryShortcut;
+    private static bool? _summaryToggle;
 
     internal static bool ShowSortSeparators => _showSortSeparators ??= LoadBool(SortSeparatorsKey);
     internal static bool RightClickClearsFilters => _rightClickClearsFilters ??= LoadBool(RightClickClearsFiltersKey);
+    internal static Key SummaryShortcut => _summaryShortcut ??= LoadSummaryShortcut();
+    internal static bool SummaryToggle => _summaryToggle ??= LoadBool(SummaryToggleKey, fallback: false);
 
     internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize)
     {
@@ -43,11 +51,23 @@ internal static class DeckSettings
         menu.AddThemeFontSizeOverride("font_size", fontSize);
         menu.AddCheckItem(japanese ? "ソートのセパレータを表示" : "Show sort separators");
         menu.AddCheckItem(japanese ? "欄外の右クリックでフィルター解除" : "Right-click outside to clear filters");
+        string shortcutLabel = japanese ? "デッキサマリーのキーを変更" : "Deck summary key";
+        menu.AddItem(ShortcutMenuText());
+        menu.AddCheckItem(japanese ? "デッキサマリーの表示をトグルにする" : "Toggle deck summary visibility");
+        var keyDialog = CreateSummaryKeyDialog(button, font, fontSize, japanese, shortcutLabel, key =>
+        {
+            _summaryShortcut = key;
+            SaveValue(SummaryShortcutKey, (long)key);
+            menu.SetItemText(SummaryShortcutIndex, ShortcutMenuText());
+            DeckCompositionShortcut.Close();
+        });
         menu.HideOnCheckableItemSelection = false;
         menu.AboutToPopup += () =>
         {
             menu.SetItemChecked(SortSeparatorsIndex, ShowSortSeparators);
             menu.SetItemChecked(RightClickClearsFiltersIndex, RightClickClearsFilters);
+            menu.SetItemText(SummaryShortcutIndex, ShortcutMenuText());
+            menu.SetItemChecked(SummaryToggleIndex, SummaryToggle);
         };
         menu.IndexPressed += index =>
         {
@@ -56,7 +76,7 @@ internal static class DeckSettings
                 bool enabled = !ShowSortSeparators;
                 _showSortSeparators = enabled;
                 menu.SetItemChecked(SortSeparatorsIndex, enabled);
-                SaveBool(SortSeparatorsKey, enabled);
+                SaveValue(SortSeparatorsKey, enabled);
                 DeckSort.DisplayCards(screen);
             }
             else if (index == RightClickClearsFiltersIndex)
@@ -64,7 +84,20 @@ internal static class DeckSettings
                 bool enabled = !RightClickClearsFilters;
                 _rightClickClearsFilters = enabled;
                 menu.SetItemChecked(RightClickClearsFiltersIndex, enabled);
-                SaveBool(RightClickClearsFiltersKey, enabled);
+                SaveValue(RightClickClearsFiltersKey, enabled);
+            }
+            else if (index == SummaryShortcutIndex)
+            {
+                menu.Hide();
+                keyDialog.PopupCentered();
+            }
+            else if (index == SummaryToggleIndex)
+            {
+                bool enabled = !SummaryToggle;
+                _summaryToggle = enabled;
+                menu.SetItemChecked(SummaryToggleIndex, enabled);
+                SaveValue(SummaryToggleKey, enabled);
+                DeckCompositionShortcut.Close();
             }
         };
         button.VisibilityChanged += () =>
@@ -72,28 +105,91 @@ internal static class DeckSettings
             if (!button.IsVisibleInTree())
             {
                 menu.Hide();
+                keyDialog.Hide();
             }
         };
         return button;
+
+        string ShortcutMenuText() => $"{shortcutLabel} ({OS.GetKeycodeString(SummaryShortcut)})";
     }
 
-    private static bool LoadBool(string key)
+    private static AcceptDialog CreateSummaryKeyDialog(MenuButton owner, Font font, int fontSize, bool japanese,
+        string title, System.Action<Key> save)
+    {
+        var dialog = new AcceptDialog
+        {
+            Title = title,
+            DialogText = japanese ? "割り当てるキーを押してください。Esc でキャンセル。" : "Press a key to assign it. Press Esc to cancel.",
+            DialogCloseOnEscape = false,
+            Exclusive = true,
+        };
+        owner.AddChild(dialog);
+        dialog.GetLabel().AddThemeFontOverride("font", font);
+        dialog.GetLabel().AddThemeFontSizeOverride("font_size", fontSize);
+        var cancel = dialog.GetOkButton();
+        cancel.Text = japanese ? "キャンセル" : "Cancel";
+        cancel.AddThemeFontOverride("font", font);
+        cancel.AddThemeFontSizeOverride("font_size", fontSize);
+
+        Key pending = Key.None;
+        dialog.AboutToPopup += () => pending = Key.None;
+        cancel.GuiInput += input =>
+        {
+            if (input is not InputEventKey key)
+            {
+                return;
+            }
+
+            cancel.AcceptEvent();
+            if (key.Pressed && !key.Echo && (key.Keycode == Key.Escape ||
+                (IsSummaryKey(key.Keycode) && !key.AltPressed && !key.CtrlPressed && !key.MetaPressed && !key.ShiftPressed)))
+            {
+                pending = key.Keycode;
+            }
+            else if (!key.Pressed && pending != Key.None && key.Keycode == pending)
+            {
+                if (pending != Key.Escape)
+                {
+                    save(pending);
+                }
+                dialog.Hide();
+            }
+        };
+        return dialog;
+    }
+
+    private static bool IsSummaryKey(Key key) => key is not (Key.None or Key.Escape or Key.Shift or Key.Ctrl or Key.Alt or Key.Meta or Key.Unknown)
+        && !string.IsNullOrEmpty(OS.GetKeycodeString(key));
+
+    private static Key LoadSummaryShortcut()
+    {
+        var value = LoadValue(SummaryShortcutKey, (long)Key.Tab);
+        Key key = value.VariantType == Variant.Type.Int ? (Key)value.AsInt64() : Key.None;
+        return IsSummaryKey(key) ? key : Key.Tab;
+    }
+
+    private static bool LoadBool(string key, bool fallback = true)
+    {
+        var value = LoadValue(key, fallback);
+        return value.VariantType == Variant.Type.Bool ? value.AsBool() : fallback;
+    }
+
+    private static Variant LoadValue(string key, Variant fallback)
     {
         using var config = new ConfigFile();
         var error = config.Load(Path);
         if (error == Error.Ok)
         {
-            var value = config.GetValue(Section, key, true);
-            return value.VariantType != Variant.Type.Bool || value.AsBool();
+            return config.GetValue(Section, key, fallback);
         }
         if (error != Error.FileNotFound)
         {
             GD.PushWarning($"[DeckUtil] Could not load settings: {error}");
         }
-        return true;
+        return fallback;
     }
 
-    private static void SaveBool(string key, bool value)
+    private static void SaveValue(string key, Variant value)
     {
         using var config = new ConfigFile();
         var error = config.Load(Path);

@@ -15,37 +15,41 @@ namespace DeckUtil;
 internal static class DeckCompositionShortcut
 {
     private static (NTopBarDeckButton Deck, Control Anchor, NHoverTipSet Tooltip, Window Window)? _shown;
-    private static bool _capturedTab;
+    private static (Key Keycode, bool CloseOnRelease)? _captured;
 
     internal static bool IsShowingFor(Control owner) =>
         _shown is { } shown && shown.Deck == owner &&
         GodotObject.IsInstanceValid(shown.Tooltip) && !shown.Tooltip.IsQueuedForDeletion();
 
     [HarmonyPrefix]
-    private static bool HandleTab(NGame __instance, InputEvent __0)
+    [HarmonyPriority(Priority.High)]
+    private static bool HandleShortcut(NGame __instance, InputEvent __0)
     {
-        if (__0 is not InputEventKey { Keycode: Key.Tab } key)
+        if (__0 is not InputEventKey key)
         {
             return true;
         }
 
         if (!key.Pressed || key.Echo)
         {
-            bool captured = _capturedTab;
-            if (captured && !key.Pressed)
+            if (_captured is not { } captured || captured.Keycode != key.Keycode)
             {
-                _capturedTab = false;
-                Close();
+                return true;
             }
-            if (captured)
+            if (!key.Pressed)
             {
-                __instance.GetViewport().SetInputAsHandled();
+                _captured = null;
+                if (captured.CloseOnRelease)
+                {
+                    Close();
+                }
             }
-            return !captured;
+            __instance.GetViewport().SetInputAsHandled();
+            return false;
         }
 
-        _capturedTab = false;
-        if (key.AltPressed || key.CtrlPressed || key.MetaPressed || key.ShiftPressed ||
+        if (key.Keycode != DeckSettings.SummaryShortcut ||
+            key.AltPressed || key.CtrlPressed || key.MetaPressed || key.ShiftPressed ||
             __instance.Transition.InTransition || NDevConsole.IsConsoleVisible ||
             NRun.Instance?.GlobalUi?.TopBar?.Deck is not { } deck || !deck.IsInsideTree())
         {
@@ -55,16 +59,22 @@ internal static class DeckCompositionShortcut
         var viewport = __instance.GetViewport();
         var focus = viewport.GuiGetFocusOwner();
         bool viewingDeck = ActiveScreenContext.Instance.GetCurrentScreen() is NDeckViewScreen;
-        if ((!viewingDeck && (!CanUseShortcut(deck) || focus is LineEdit or TextEdit)) ||
+        if ((!viewingDeck && !CanUseShortcut(deck)) ||
+            ((!viewingDeck || key.Keycode != Key.Tab) && focus is (LineEdit or TextEdit)) ||
             (focus is OptionButton option && option.GetPopup().Visible) ||
             (focus is MenuButton menu && menu.GetPopup().Visible))
         {
             return true;
         }
 
-        _capturedTab = true;
+        bool toggle = DeckSettings.SummaryToggle;
+        bool shouldOpen = !toggle || !IsShowingFor(deck);
+        _captured = (key.Keycode, !toggle);
         Close();
-        Open(deck);
+        if (shouldOpen)
+        {
+            Open(deck);
+        }
         viewport.SetInputAsHandled();
         return false;
     }
@@ -94,11 +104,11 @@ internal static class DeckCompositionShortcut
 
     private static void OnWindowFocusExited()
     {
-        _capturedTab = false;
+        _captured = null;
         Close();
     }
 
-    private static void Close()
+    internal static void Close()
     {
         if (_shown is not { } shown)
         {
