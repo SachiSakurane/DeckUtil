@@ -177,6 +177,9 @@ internal static class DeckSearch
     internal static bool ShowCardKeywords(NDeckViewScreen screen, NCard card, CardModel? baseCard)
         => Sessions.TryGetValue(screen, out var session) && session.CardMenu.Show(card, baseCard);
 
+    internal static bool IsCardKeywordMenuOpen(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) && session.CardMenu.IsOpen;
+
     private static FilterMode GetCardFilterMode(NDeckViewScreen screen, CardFilterKey key) =>
         Sessions.TryGetValue(screen, out var session) && session.CardFilters.TryGetValue(key, out var filter)
             ? filter.Mode : FilterMode.None;

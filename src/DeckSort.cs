@@ -7,10 +7,13 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
+using MegaCrit.Sts2.Core.Nodes.Debug;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary;
+using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 
 namespace DeckUtil;
 
@@ -29,7 +32,8 @@ internal static class DeckSort
         ("SORT_ALPHABET", SortingOrders.AlphabetAscending, SortingOrders.AlphabetDescending),
     };
 
-    private static readonly ConditionalWeakTable<NDeckViewScreen, OptionButton> Selectors = new();
+    private static readonly ConditionalWeakTable<NDeckViewScreen, SortControls> Controls = new();
+    private sealed record SortControls(NCardViewSortButton Direction, Action Apply);
 
     internal static readonly Action<NDeckViewScreen> DisplayCards =
         AccessTools.Method(typeof(NDeckViewScreen), "DisplayCards").CreateDelegate<Action<NDeckViewScreen>>();
@@ -197,8 +201,10 @@ internal static class DeckSort
         }
         LinkVisibleFilters();
 
-        Selectors.Add(__instance, selector);
-        selector.ItemSelected += index => ApplySort(__instance, ____sortingPriority, (int)index, direction.IsDescending);
+        void ApplyCurrentSort() => ApplySort(__instance, ____sortingPriority, selector.Selected, direction.IsDescending);
+
+        Controls.Add(__instance, new SortControls(direction, ApplyCurrentSort));
+        selector.ItemSelected += _ => ApplyCurrentSort();
 
         void LinkVisibleFilters()
         {
@@ -238,16 +244,40 @@ internal static class DeckSort
     }
 
     [HarmonyPrefix, HarmonyPatch("OnObtainedSort")]
-    private static bool OnDirectionChanged(NDeckViewScreen __instance, NCardViewSortButton ____obtainedSorter,
-        List<SortingOrders> ____sortingPriority)
+    private static bool OnDirectionChanged(NDeckViewScreen __instance)
     {
-        if (!Selectors.TryGetValue(__instance, out var selector))
+        if (!Controls.TryGetValue(__instance, out var controls))
         {
             return true;
         }
 
-        ApplySort(__instance, ____sortingPriority, selector.Selected, ____obtainedSorter.IsDescending);
+        controls.Apply();
         return false;
+    }
+
+    [HarmonyPatch(typeof(NGame), nameof(NGame._Input))]
+    private static class MiddleClickSortShortcut
+    {
+        [HarmonyPrefix]
+        private static bool HandleMiddleClick(NGame __instance, InputEvent __0)
+        {
+            if (__0 is not InputEventMouseButton { ButtonIndex: MouseButton.Middle } mouse ||
+                __instance.Transition.InTransition || NDevConsole.IsConsoleVisible ||
+                ActiveScreenContext.Instance.GetCurrentScreen() is not NDeckViewScreen screen ||
+                !screen.IsVisibleInTree() || DeckSearch.IsCardKeywordMenuOpen(screen) ||
+                !Controls.TryGetValue(screen, out var controls))
+            {
+                return true;
+            }
+
+            __instance.GetViewport().SetInputAsHandled();
+            if (mouse.Pressed)
+            {
+                controls.Direction.IsDescending = !controls.Direction.IsDescending;
+                controls.Apply();
+            }
+            return false;
+        }
     }
 
     private static void ApplySort(NDeckViewScreen screen, List<SortingOrders> priority, int index, bool descending)
