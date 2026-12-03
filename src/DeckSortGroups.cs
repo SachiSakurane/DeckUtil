@@ -21,6 +21,7 @@ internal static class DeckSortGroups
 {
     internal const int XCostKey = -2;
     internal const int UnplayableCostKey = -1;
+    internal const string ClearFiltersButtonName = "DeckUtilClearFilters";
     private const int UnknownAcquisition = int.MinValue;
     private const int StarterGroup = 0;
     private const float GridTopPadding = 80;
@@ -82,16 +83,16 @@ internal static class DeckSortGroups
             comparers[SortingOrders.CostDescending] = (a, b) => CompareCosts(b, a);
         }
 
-        string resultsHeading = DeckSearch.GetAppliedHeading(screen);
-        if (resultsHeading.Length != 0 || !DeckSettings.ShowSortSeparators)
+        var resultsHeading = DeckSearch.GetAppliedHeading(screen);
+        if (resultsHeading.Text.Length != 0 || !DeckSettings.ShowSortSeparators)
         {
-            if (resultsHeading.Length == 0 && kind == GroupKind.Act)
+            if (resultsHeading.Text.Length == 0 && kind == GroupKind.Act)
             {
                 __0 = OrderAcquisitionCards(__0, GetAcquisitionActs(__0));
             }
             kind = GroupKind.None;
         }
-        if (kind == GroupKind.None && resultsHeading.Length == 0 && !Views.TryGetValue(__instance, out _))
+        if (kind == GroupKind.None && resultsHeading.Text.Length == 0 && !Views.TryGetValue(__instance, out _))
         {
             return;
         }
@@ -159,7 +160,7 @@ internal static class DeckSortGroups
         if (layout is null || layout.Columns != columns || layout.CardSize != ____cardSize ||
             layout.Padding != padding || layout.CardCount != cards.Count)
         {
-            layout = new DeckGroupLayout(cards.Count, columns, ____cardSize, padding, view.ResultsHeading.Length != 0,
+            layout = new DeckGroupLayout(cards.Count, columns, ____cardSize, padding, view.ResultsHeading.Text.Length != 0,
                 view.Groups);
             view.Layout = layout;
         }
@@ -437,6 +438,8 @@ internal static class DeckSortGroups
     private sealed class GroupView
     {
         private const float ToggleWidth = 40;
+        private const float HeadingTextHeight = 36;
+        private const float HeadingRuleHeight = 2;
         private readonly Node2D _headings = new() { Name = "DeckUtilGroupHeadings", Visible = false };
         private readonly HashSet<DeckViewPersistence.ClosedSection> _collapsed;
         private readonly NCardGrid _grid;
@@ -458,16 +461,16 @@ internal static class DeckSortGroups
 
         public NDeckViewScreen Screen { get; }
         public GroupKind Kind { get; private set; }
-        public string ResultsHeading { get; private set; } = "";
+        public DeckSearch.SearchHeading ResultsHeading { get; private set; } = DeckSearch.SearchHeading.Empty;
         public IReadOnlyList<DeckGroupLayout.Group> Groups { get; private set; } = [];
-        public bool NeedsLayout => Groups.Count != 0 || ResultsHeading.Length != 0;
+        public bool NeedsLayout => Groups.Count != 0 || ResultsHeading.Text.Length != 0;
         public DeckGroupLayout? Layout { get; set; }
         public Vector2 Origin { get; set; }
         public bool Positioned { get; set; }
 
         public bool IsCollapsed(GroupKind kind, int key) => _collapsed.Contains(new DeckViewPersistence.ClosedSection(kind, key));
 
-        public void Begin(GroupKind kind, string resultsHeading, IReadOnlyList<DeckGroupLayout.Group> groups,
+        public void Begin(GroupKind kind, DeckSearch.SearchHeading resultsHeading, IReadOnlyList<DeckGroupLayout.Group> groups,
             IReadOnlyList<ActModel> acts)
         {
             if (Kind != kind)
@@ -504,16 +507,17 @@ internal static class DeckSortGroups
                 var font = Screen.GetNode<Control>("%ObtainedSorter").GetNode<Label>("%Label").GetThemeFont("font");
                 string cost = Kind == GroupKind.Cost ? new LocString("gameplay_ui", "SORT_COST").GetRawText() : "";
                 bool japanese = LocManager.Instance.Language == "jpn";
-                if (ResultsHeading.Length != 0)
+                if (ResultsHeading.Text.Length != 0)
                 {
                     float top = DeckGroupLayout.SpaceAboveHeader;
                     bool canClear = DeckSearch.HasActiveFilters(Screen);
-                    AddHeading(ResultsHeading, layout.CardCount, top, layout.Width, font, canClear ? ToggleWidth + 8 : 0);
+                    AddHeading(ResultsHeading.Text, layout.CardCount, top, layout.Width, font,
+                        canClear ? ToggleWidth + 8 : 0, ResultsHeading.Exclusions);
                     if (canClear)
                     {
                         string clearLabel = japanese ? "フィルター解除" : "Clear filters";
-                        var clear = AddHeadingButton("DeckUtilClearFilters", "×", clearLabel, top, layout.Width, font);
-                        clear.TooltipText = $"{clearLabel} (Backspace)";
+                        var clear = AddHeadingButton(ClearFiltersButtonName, "×", clearLabel, top, layout.Width, font);
+                        clear.TooltipText = $"{clearLabel} (Esc)";
                         clear.Pressed += () => DeckSearch.ClearFilters(Screen);
                     }
                 }
@@ -588,18 +592,25 @@ internal static class DeckSortGroups
 
         private Button AddHeadingButton(string name, string text, string label, float top, float width, Font font)
         {
+            const int fontSize = 24;
             var button = new Button
             {
                 Name = name,
                 Text = text,
                 AccessibilityName = label,
-                Position = new Vector2(Mathf.Max(0, width - ToggleWidth), top),
-                Size = new Vector2(ToggleWidth, 34),
+                Position = new Vector2(0, top),
+                Size = new Vector2(width, HeadingTextHeight + HeadingRuleHeight),
+                Alignment = HorizontalAlignment.Right,
+                LayoutDirection = Control.LayoutDirectionEnum.Ltr,
             };
             button.AddThemeFontOverride("font", font);
-            button.AddThemeFontSizeOverride("font_size", 24);
-            var transparent = new StyleBoxEmpty();
-            foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled" })
+            button.AddThemeFontSizeOverride("font_size", fontSize);
+            button.AddThemeColorOverride("font_focus_color", button.GetThemeColor("font_color"));
+            var transparent = new StyleBoxEmpty
+            {
+                ContentMarginRight = Mathf.Max(0, (ToggleWidth - font.GetStringSize(text, fontSize: fontSize).X) / 2),
+            };
+            foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled", "focus" })
             {
                 button.AddThemeStyleboxOverride(state, transparent);
             }
@@ -607,7 +618,8 @@ internal static class DeckSortGroups
             return button;
         }
 
-        private void AddHeading(string name, int count, float top, float width, Font font, float buttonSpace = 0)
+        private void AddHeading(string name, int count, float top, float width, Font font, float buttonSpace = 0,
+            IReadOnlyList<SearchHighlightRange>? exclusions = null)
         {
             const int fontSize = 26;
             string suffix = $"({count})";
@@ -615,25 +627,25 @@ internal static class DeckSortGroups
             float textWidth = Mathf.Max(0, width - buttonSpace);
             if (font.GetStringSize(text, fontSize: fontSize).X <= textWidth)
             {
-                AddLabel(text, 0, textWidth);
+                AddLabel(text, 0, textWidth, exclusions);
             }
             else
             {
                 // Keep the count readable even when the search terms fill the row.
                 float suffixWidth = Mathf.Ceil(font.GetStringSize(suffix, fontSize: fontSize).X);
                 float titleWidth = Mathf.Max(0, textWidth - suffixWidth);
-                AddLabel(name, 0, titleWidth);
-                AddLabel(suffix, titleWidth, suffixWidth);
+                AddLabel(name, 0, titleWidth, exclusions);
+                AddLabel(suffix, titleWidth, suffixWidth, null);
             }
             _headings.AddChild(new ColorRect
             {
                 Color = RuleColor,
-                Position = new Vector2(0, top + 36),
-                Size = new Vector2(width, 2),
+                Position = new Vector2(0, top + HeadingTextHeight),
+                Size = new Vector2(width, HeadingRuleHeight),
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             });
 
-            void AddLabel(string text, float x, float labelWidth)
+            void AddLabel(string text, float x, float labelWidth, IReadOnlyList<SearchHighlightRange>? strikes)
             {
                 var label = new Label
                 {
@@ -641,12 +653,32 @@ internal static class DeckSortGroups
                     Position = new Vector2(x, top),
                     MouseFilter = Control.MouseFilterEnum.Ignore,
                     TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+                    ClipContents = true,
                 };
                 label.AddThemeFontOverride("font", font);
                 label.AddThemeFontSizeOverride("font_size", fontSize);
                 label.AddThemeColorOverride("font_color", HeadingColor);
-                label.Size = new Vector2(labelWidth, 36);
+                label.Size = new Vector2(labelWidth, HeadingTextHeight);
                 _headings.AddChild(label);
+                if (strikes is { Count: > 0 })
+                {
+                    // Character bounds include glyphs replaced by the ellipsis.
+                    using var shaped = new TextLine
+                    {
+                        Width = labelWidth,
+                        TextOverrunBehavior = label.TextOverrunBehavior,
+                    };
+                    shaped.AddString(text, font, fontSize);
+                    _ = shaped.GetSize();
+                    int trim = (int)TextServerManager.GetPrimaryInterface().ShapedTextGetTrimPos(shaped.GetRid());
+                    var lines = new Node2D();
+                    label.AddChild(lines);
+                    lines.Draw += () => DeckSearchHighlights.DrawTextRanges(label, strikes, bounds =>
+                    {
+                        float y = bounds.GetCenter().Y;
+                        lines.DrawLine(new Vector2(bounds.Position.X, y), new Vector2(bounds.End.X, y), HeadingColor, 2, true);
+                    }, trim < 0 ? int.MaxValue : trim);
+                }
             }
         }
     }

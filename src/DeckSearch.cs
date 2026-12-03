@@ -13,6 +13,7 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens;
@@ -113,8 +114,26 @@ internal static class DeckSearch
         var delay = new Timer { OneShot = true, WaitTime = 0.15 };
         search.AddChild(delay);
         delay.Timeout += refreshCards;
-        var session = new SearchSession(search, delay, noResults, filters, player, refreshCards);
+        var bottomLabel = screen.GetNode<RichTextLabel>("%BottomLabel");
+        var session = new SearchSession(search, strip, delay, noResults, bottomLabel, filters, player, refreshCards);
         Sessions.Add(screen, session);
+        bool clearHintPressed = false;
+        bottomLabel.GuiInput += input =>
+        {
+            if (input is not InputEventMouseButton { ButtonIndex: MouseButton.Left } mouse)
+            {
+                return;
+            }
+
+            bottomLabel.AcceptEvent();
+            bool releasedOnHint = clearHintPressed && !mouse.Pressed &&
+                new Rect2(Vector2.Zero, bottomLabel.Size).HasPoint(mouse.Position);
+            clearHintPressed = mouse.Pressed;
+            if (releasedOnHint)
+            {
+                ClearFilters(session, clearSearch: true);
+            }
+        };
         search.TextChanged += text =>
         {
             string query = Normalize(text);
@@ -141,9 +160,15 @@ internal static class DeckSearch
     internal static bool ClearFilters(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) && ClearFilters(session);
 
-    private static bool ClearFilters(SearchSession session)
+    private static bool ClearFilters(SearchSession session, bool clearSearch = false)
     {
         bool changed = false;
+        if (clearSearch && (session.Search.Text.Length != 0 || session.AppliedQuery.Length != 0))
+        {
+            session.Query = "";
+            session.Search.Text = "";
+            changed = true;
+        }
         foreach (var filter in session.Filters)
         {
             if (filter.Mode != FilterMode.None)
@@ -244,14 +269,19 @@ internal static class DeckSearch
         {
             filters[index].UpdateDisplay(available[index], deckCounts[index], searchCounts[index]);
         }
-        string included = string.Join(" / ", filters.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title));
-        var excluded = filters.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => $"−{filter.Title}").ToArray();
-        bool filtering = included.Length != 0 || excluded.Length != 0 || query.Length != 0;
-        var results = included.Length != 0 ? filterMatches : nonExcludedMatches;
         string searchText = query.Length == 0 ? "" : session.Search.Text.Trim();
-        string heading = string.Join(" + ", new[] { searchText, included }.Where(text => text.Length != 0));
-        session.AppliedHeading = $"{heading} {string.Join(" ", excluded)}".Trim();
+        string[] included = filters.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title).ToArray();
+        string[] excluded = filters.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => filter.Title).ToArray();
+        session.AppliedHeading = SearchHeading.Create(searchText, included, excluded);
+        bool filtering = session.AppliedHeading.Text.Length != 0;
+        var results = included.Length != 0 ? filterMatches : nonExcludedMatches;
         session.NoResults.Visible = filtering && results.Count == 0;
+        session.BottomLabel.BbcodeEnabled = filtering || session.DefaultBottomBbcode;
+        session.BottomLabel.MouseFilter = filtering ? Control.MouseFilterEnum.Stop : session.DefaultBottomMouseFilter;
+        string clearHint = japanese ? "ESCか、ここをクリックしてフィルターを解除。" : "Press ESC or click here to clear filters";
+        session.BottomLabel.Text = filtering
+            ? $"[u]{clearHint}[/u]"
+            : session.DefaultBottomText;
         return filtering ? results : cards;
     }
 
@@ -269,8 +299,8 @@ internal static class DeckSearch
         return (session.AppliedQuery, matches is null ? [] : matches);
     }
 
-    internal static string GetAppliedHeading(NDeckViewScreen screen) =>
-        Sessions.TryGetValue(screen, out var session) ? session.AppliedHeading : "";
+    internal static SearchHeading GetAppliedHeading(NDeckViewScreen screen) =>
+        Sessions.TryGetValue(screen, out var session) ? session.AppliedHeading : SearchHeading.Empty;
 
     internal static string? GetNameReading(string cardId) => JapaneseReadings.Value.GetValueOrDefault(cardId);
 
@@ -370,10 +400,82 @@ internal static class DeckSearch
     [HarmonyPatch(typeof(NGame), nameof(NGame._Input))]
     private static class SearchShortcut
     {
+        private static bool _capturedEscape;
+        private static bool _capturedRightClick;
+
         [HarmonyPrefix]
-        private static bool HandleSearchShortcut(InputEvent __0)
+        private static bool HandleOutsideRightClick(NGame __instance, InputEvent __0)
         {
-            if (__0 is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Enter or Key.KpEnter or Key.Backspace } key ||
+            if (__0 is not InputEventMouseButton { ButtonIndex: MouseButton.Right } mouse)
+            {
+                return true;
+            }
+
+            var viewport = __instance.GetViewport();
+            if (!mouse.Pressed)
+            {
+                bool captured = _capturedRightClick;
+                _capturedRightClick = false;
+                if (captured)
+                {
+                    viewport.SetInputAsHandled();
+                }
+                return !captured;
+            }
+
+            _capturedRightClick = false;
+            if (ActiveScreenContext.Instance.GetCurrentScreen() is not NDeckViewScreen screen ||
+                !Sessions.TryGetValue(screen, out var session) || !session.Search.IsVisibleInTree() ||
+                !DeckSettings.RightClickClearsFilters ||
+                IsCardOrFilterUi(viewport.GuiGetHoveredControl(), session) || !ClearFilters(session))
+            {
+                return true;
+            }
+
+            _capturedRightClick = true;
+            viewport.SetInputAsHandled();
+            return false;
+        }
+
+        private static bool IsCardOrFilterUi(Control? hovered, SearchSession session)
+        {
+            for (Node? target = hovered; target is not null; target = target.GetParent())
+            {
+                if (target is NCard or NCardHolder || target == session.FilterStrip || target == session.Search ||
+                    (target is Button && target.Name == DeckSortGroups.ClearFiltersButtonName))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [HarmonyPrefix]
+        private static bool HandleSearchShortcut(NGame __instance, InputEvent __0)
+        {
+            if (__0 is not InputEventKey { Keycode: Key.Enter or Key.KpEnter or Key.Backspace or Key.Escape } key)
+            {
+                return true;
+            }
+
+            bool escape = key.Keycode == Key.Escape;
+            if (escape && (!key.Pressed || key.Echo))
+            {
+                // A release from the same press can trigger the game's Back action.
+                bool captured = _capturedEscape;
+                _capturedEscape = captured && key.Pressed;
+                if (captured)
+                {
+                    __instance.GetViewport().SetInputAsHandled();
+                }
+                return !captured;
+            }
+            if (escape)
+            {
+                _capturedEscape = false;
+            }
+
+            if (!key.Pressed || key.Echo ||
                 key.AltPressed || key.CtrlPressed || key.MetaPressed || key.ShiftPressed ||
                 ActiveScreenContext.Instance.GetCurrentScreen() is not NDeckViewScreen screen ||
                 !Sessions.TryGetValue(screen, out var session) || !session.Search.IsVisibleInTree())
@@ -383,18 +485,20 @@ internal static class DeckSearch
 
             var viewport = session.Search.GetViewport();
             var focus = viewport.GuiGetFocusOwner();
-            if (focus is LineEdit or TextEdit || (focus is OptionButton option && option.GetPopup().Visible) ||
-                (focus is MenuButton menu && (key.Keycode != Key.Backspace || menu.GetPopup().Visible)))
+            bool reset = escape || key.Keycode == Key.Backspace;
+            if ((!escape && focus is (LineEdit or TextEdit)) || (focus is OptionButton option && option.GetPopup().Visible) ||
+                (focus is MenuButton menu && (!reset || menu.GetPopup().Visible)))
             {
                 return true;
             }
 
-            if (key.Keycode == Key.Backspace)
+            if (reset)
             {
-                if (!ClearFilters(session))
+                if (!ClearFilters(session, clearSearch: escape))
                 {
                     return true;
                 }
+                _capturedEscape |= escape;
             }
             else
             {
@@ -406,13 +510,46 @@ internal static class DeckSearch
         }
     }
 
-    private sealed record SearchSession(LineEdit Search, Timer Delay, Label NoResults,
+    private sealed record SearchSession(LineEdit Search, ScrollContainer FilterStrip, Timer Delay, Label NoResults, RichTextLabel BottomLabel,
         DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards)
     {
+        public string DefaultBottomText { get; } = BottomLabel.Text;
+        public bool DefaultBottomBbcode { get; } = BottomLabel.BbcodeEnabled;
+        public Control.MouseFilterEnum DefaultBottomMouseFilter { get; } = BottomLabel.MouseFilter;
         public string Query { get; set; } = "";
         public string AppliedQuery { get; set; } = "";
-        public string AppliedHeading { get; set; } = "";
+        public SearchHeading AppliedHeading { get; set; } = SearchHeading.Empty;
         public Dictionary<CardModel, List<DeckQuickFilters.Entry>> AppliedFilters { get; } =
             new(ReferenceEqualityComparer.Instance);
+    }
+
+    internal sealed record SearchHeading(string Text, IReadOnlyList<SearchHighlightRange> Exclusions)
+    {
+        public static SearchHeading Empty { get; } = new("", []);
+
+        public static SearchHeading Create(string query, string[] included, string[] excluded)
+        {
+            var text = new StringBuilder(query);
+            if (included.Length != 0)
+            {
+                if (text.Length != 0)
+                {
+                    text.Append(" + ");
+                }
+                text.AppendJoin(" | ", included);
+            }
+            var exclusions = new List<SearchHighlightRange>(excluded.Length);
+            foreach (string term in excluded)
+            {
+                if (text.Length != 0)
+                {
+                    text.Append(" | ");
+                }
+                int start = text.Length;
+                text.Append(term);
+                exclusions.Add(new SearchHighlightRange(start, text.Length));
+            }
+            return new SearchHeading(text.ToString(), exclusions);
+        }
     }
 }
