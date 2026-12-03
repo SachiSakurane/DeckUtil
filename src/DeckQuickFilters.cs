@@ -141,7 +141,7 @@ internal static class DeckQuickFilters
     };
 
     public static Entry[] Attach(HBoxContainer row, Font font, bool japanese, string energyIconPath,
-        QuickFilterTooltip tooltip, Action refreshCards)
+        QuickFilterTooltip tooltip, Action<Entry, FilterMode, bool> toggleFilter)
     {
         var entries = new Entry[DefaultOrder.Length];
         for (int index = 0; index < DefaultOrder.Length; index++)
@@ -218,7 +218,7 @@ internal static class DeckQuickFilters
             count.OffsetRight = -3;
             var entry = new Entry(definition.Id, button, count, exclusionMark, title, textures,
                 japanese ? definition.Japanese : definition.English);
-            button.Toggled += _ => ToggleMode(entry, FilterMode.Include, Input.IsKeyPressed(Key.Shift));
+            button.Toggled += _ => toggleFilter(entry, FilterMode.Include, Input.IsKeyPressed(Key.Shift));
             button.GuiInput += input =>
             {
                 if (input is InputEventMouseButton { ButtonIndex: MouseButton.Right } mouse)
@@ -226,7 +226,7 @@ internal static class DeckQuickFilters
                     button.AcceptEvent();
                     if (mouse.Pressed)
                     {
-                        ToggleMode(entry, FilterMode.Exclude, mouse.ShiftPressed);
+                        toggleFilter(entry, FilterMode.Exclude, mouse.ShiftPressed);
                     }
                 }
             };
@@ -234,23 +234,6 @@ internal static class DeckQuickFilters
         }
         return entries;
 
-        void ToggleMode(Entry entry, FilterMode mode, bool extendSelection)
-        {
-            bool hasOther = entries.Any(other => other != entry && other.Mode == mode);
-            bool deselect = entry.Mode == mode && (extendSelection || !hasOther);
-            if (!extendSelection && hasOther)
-            {
-                foreach (var other in entries)
-                {
-                    if (other != entry && other.Mode == mode)
-                    {
-                        other.SetMode(FilterMode.None);
-                    }
-                }
-            }
-            entry.SetMode(deselect ? FilterMode.None : mode);
-            refreshCards();
-        }
     }
 
     public static string GetEffectText(string description)
@@ -258,6 +241,9 @@ internal static class DeckQuickFilters
         // Preserve resource glyphs before stripping the remaining formatting and images.
         return DeckSearch.DescriptionMarkup.Replace(description, match => GetEffectIcon(match.Value));
     }
+
+    internal static IEnumerable<string> GetSearchTitles(bool japanese) =>
+        Catalog.Select(definition => japanese ? definition.JapaneseTitle : definition.EnglishTitle);
 
     internal static string GetEffectIcon(string tag) =>
         !tag.StartsWith("[img", StringComparison.OrdinalIgnoreCase) ? "" :
@@ -282,8 +268,15 @@ internal static class DeckQuickFilters
 
     private static (string, Texture2D) PowerDisplay(PowerModel power) => (power.Title.GetRawText(), power.Icon);
 
+    internal interface Selection
+    {
+        string Title { get; }
+        FilterMode Mode { get; }
+        void SetMode(FilterMode mode);
+    }
+
     internal sealed class Entry(Id id, Button button, Label count, Control exclusionMark, string title, QuickFilterIcon.Textures textures,
-        Regex? pattern)
+        Regex? pattern) : Selection
     {
         public Button Button { get; } = button;
         public string Title { get; } = title;

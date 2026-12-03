@@ -77,16 +77,21 @@ internal static class DeckSearchHighlights
             return;
         }
 
-        var (query, filters) = DeckSearch.GetAppliedHighlights(deck, model, GetBaseCard(holder));
+        var (query, filters, keywords) = DeckSearch.GetAppliedHighlights(deck, model, GetBaseCard(holder));
         string language = LocManager.Instance.Language;
         bool japanese = language == "jpn";
         var name = ____titleLabel.Text;
-        string? reading = japanese && query.Length != 0 ? DeckSearch.GetNameReading(model.Id.Entry) : null;
+        string? reading = japanese && (query.Length != 0 || keywords.Count != 0) ? DeckSearch.GetNameReading(model.Id.Entry) : null;
         var titleRanges = query.Length == 0 ? [] : SearchHighlightRanges.ForTitle(name, query, reading);
         var currentDescription = ____descriptionLabel.Text;
         var description = Descriptions.TryGetValue(____descriptionLabel, out var prior) && currentDescription == prior.Highlighted
             ? prior.Original : currentDescription;
         var bodyRanges = SearchHighlightRanges.ForDescription(description, query, japanese);
+        foreach (string keyword in keywords)
+        {
+            titleRanges.AddRange(SearchHighlightRanges.ForTitle(name, keyword, reading));
+            bodyRanges.AddRange(SearchHighlightRanges.ForDescription(description, keyword, japanese));
+        }
         foreach (var filter in filters)
         {
             if (filter.Kind == DeckQuickFilters.Id.Upgraded)

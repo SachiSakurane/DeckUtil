@@ -19,6 +19,7 @@ using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using FilterMode = DeckUtil.DeckQuickFilters.FilterMode;
+using FilterSelection = DeckUtil.DeckQuickFilters.Selection;
 
 namespace DeckUtil;
 
@@ -84,7 +85,13 @@ internal static class DeckSearch
             }
         };
         var tooltip = new QuickFilterTooltip(screen, scrollbar);
-        var filters = DeckQuickFilters.Attach(keywordRow, font, japanese, energyIconPath, tooltip, refreshCards);
+        var filters = DeckQuickFilters.Attach(keywordRow, font, japanese, energyIconPath, tooltip, (entry, mode, extend) =>
+        {
+            if (Sessions.TryGetValue(screen, out var current))
+            {
+                ToggleFilter(current, entry, mode, extend);
+            }
+        });
 
         var search = new NMegaLineEdit
         {
@@ -114,8 +121,12 @@ internal static class DeckSearch
         var delay = new Timer { OneShot = true, WaitTime = 0.15 };
         search.AddChild(delay);
         delay.Timeout += refreshCards;
+        var cardMenu = new DeckCardKeywordMenu(screen, font, fontSize,
+            (option, mode, extend) => ApplyCardFilter(screen, option, mode, extend),
+            option => Sessions.TryGetValue(screen, out var current) &&
+                current.CardFilters.TryGetValue(option.Key, out var filter) ? filter.Mode : FilterMode.None);
         var bottomLabel = screen.GetNode<RichTextLabel>("%BottomLabel");
-        var session = new SearchSession(search, strip, delay, noResults, bottomLabel, filters, player, refreshCards);
+        var session = new SearchSession(search, strip, delay, noResults, bottomLabel, filters, player, refreshCards, cardMenu);
         Sessions.Add(screen, session);
         bool clearHintPressed = false;
         bottomLabel.GuiInput += input =>
@@ -155,14 +166,60 @@ internal static class DeckSearch
     }
 
     internal static bool HasActiveFilters(NDeckViewScreen screen) =>
-        Sessions.TryGetValue(screen, out var session) && session.Filters.Any(filter => filter.Mode != FilterMode.None);
+        Sessions.TryGetValue(screen, out var session) && session.Selections.Any(filter => filter.Mode != FilterMode.None);
+
+    internal static bool ShowCardKeywords(NDeckViewScreen screen, NCard card)
+        => Sessions.TryGetValue(screen, out var session) && session.CardMenu.Show(card);
+
+    private static void ApplyCardFilter(NDeckViewScreen screen, CardFilterOption option, FilterMode mode, bool extendSelection)
+    {
+        if (Sessions.TryGetValue(screen, out var session))
+        {
+            var key = option.Key;
+            if (!session.CardFilters.TryGetValue(key, out var filter))
+            {
+                filter = new CardMenuFilter(option.Title, key);
+                session.CardFilters.Add(key, filter);
+            }
+            ToggleFilter(session, filter, mode, extendSelection);
+        }
+    }
+
+    internal static void ToggleMode(IEnumerable<FilterSelection> selections, FilterSelection selected, FilterMode mode,
+        bool extendSelection)
+    {
+        var others = selections.Where(filter => filter != selected && filter.Mode == mode).ToArray();
+        bool deselect = selected.Mode == mode && (extendSelection || others.Length == 0);
+        if (!extendSelection)
+        {
+            foreach (var filter in others)
+            {
+                filter.SetMode(FilterMode.None);
+            }
+        }
+        selected.SetMode(deselect ? FilterMode.None : mode);
+    }
+
+    private static void ToggleFilter(SearchSession session, FilterSelection selected, FilterMode mode, bool extendSelection)
+    {
+        ToggleMode(session.Selections, selected, mode, extendSelection);
+        foreach (var (key, filter) in session.CardFilters)
+        {
+            if (filter.Mode == FilterMode.None)
+            {
+                session.CardFilters.Remove(key);
+            }
+        }
+        session.RefreshCards();
+    }
 
     internal static bool ClearFilters(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) && ClearFilters(session);
 
     private static bool ClearFilters(SearchSession session, bool clearSearch = false)
     {
-        bool changed = false;
+        bool changed = session.CardFilters.Count != 0;
+        session.CardFilters.Clear();
         if (clearSearch && (session.Search.Text.Length != 0 || session.AppliedQuery.Length != 0))
         {
             session.Query = "";
@@ -225,11 +282,12 @@ internal static class DeckSearch
         var nonExcludedMatches = new List<CardModel>(cards.Count);
         var filterMatches = new List<CardModel>(cards.Count);
         session.AppliedFilters.Clear();
+        bool hasKeywords = session.CardFilters.Keys.Any(key => key.Kind == CardFilterKind.Keyword);
         foreach (var card in cards)
         {
             bool matchesName = query.Length == 0 || MatchesName(card.Title, card.Id.Entry, query, japanese);
             var (preview, upgraded) = PreparePreview(card, showUpgrades);
-            string? description = !matchesName || !useEnglishEffects ? RenderDescription(preview, pile, upgraded) : null;
+            string? description = !matchesName || !useEnglishEffects || hasKeywords ? RenderDescription(preview, pile, upgraded) : null;
             bool matchesSearch = matchesName || MatchesDescription(description!, query, japanese);
 
             string effects = DeckQuickFilters.GetEffectText(useEnglishEffects
@@ -237,6 +295,8 @@ internal static class DeckSearch
                 : description!);
             bool hasCalculatedHits = preview.DynamicVars.ContainsKey("CalculatedHits");
             List<DeckQuickFilters.Entry>? includedMatches = null;
+            List<string>? includedKeywords = null;
+            bool matchesMenuInclude = false;
             bool matchesExcluded = false;
             for (int index = 0; index < filters.Length; index++)
             {
@@ -256,11 +316,33 @@ internal static class DeckSearch
             }
             if (matchesSearch && !matchesExcluded)
             {
+                foreach (var filter in session.CardFilters.Values)
+                {
+                    if (filter.Matches(card, preview, description, japanese))
+                    {
+                        if (filter.Mode == FilterMode.Exclude)
+                        {
+                            matchesExcluded = true;
+                            break;
+                        }
+                        matchesMenuInclude = true;
+                        if (filter.Key.Kind == CardFilterKind.Keyword)
+                        {
+                            (includedKeywords ??= []).Add(filter.Key.Query);
+                        }
+                    }
+                }
+            }
+            if (matchesSearch && !matchesExcluded)
+            {
                 nonExcludedMatches.Add(card);
-                if (includedMatches is not null)
+                if (includedMatches is not null || matchesMenuInclude)
                 {
                     filterMatches.Add(card);
-                    session.AppliedFilters[card] = includedMatches;
+                }
+                if (includedMatches is not null || includedKeywords is not null)
+                {
+                    session.AppliedFilters[card] = (includedMatches, includedKeywords);
                 }
             }
         }
@@ -270,8 +352,8 @@ internal static class DeckSearch
             filters[index].UpdateDisplay(available[index], deckCounts[index], searchCounts[index]);
         }
         string searchText = query.Length == 0 ? "" : session.Search.Text.Trim();
-        string[] included = filters.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title).ToArray();
-        string[] excluded = filters.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => filter.Title).ToArray();
+        string[] included = session.Selections.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title).ToArray();
+        string[] excluded = session.Selections.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => filter.Title).ToArray();
         session.AppliedHeading = SearchHeading.Create(searchText, included, excluded);
         bool filtering = session.AppliedHeading.Text.Length != 0;
         var results = included.Length != 0 ? filterMatches : nonExcludedMatches;
@@ -285,18 +367,19 @@ internal static class DeckSearch
         return filtering ? results : cards;
     }
 
-    internal static (string Query, IReadOnlyList<DeckQuickFilters.Entry> Filters) GetAppliedHighlights(
+    internal static (string Query, IReadOnlyList<DeckQuickFilters.Entry> Filters, IReadOnlyList<string> Keywords) GetAppliedHighlights(
         NDeckViewScreen screen, CardModel card, CardModel? baseCard)
     {
         if (!Sessions.TryGetValue(screen, out var session))
         {
-            return ("", []);
+            return ("", [], []);
         }
         if (!session.AppliedFilters.TryGetValue(card, out var matches) && baseCard is not null)
         {
             session.AppliedFilters.TryGetValue(baseCard, out matches);
         }
-        return (session.AppliedQuery, matches is null ? [] : matches);
+        return (session.AppliedQuery, matches.Icons is null ? [] : matches.Icons,
+            matches.Keywords is null ? [] : matches.Keywords);
     }
 
     internal static SearchHeading GetAppliedHeading(NDeckViewScreen screen) =>
@@ -426,6 +509,7 @@ internal static class DeckSearch
             _capturedRightClick = false;
             if (ActiveScreenContext.Instance.GetCurrentScreen() is not NDeckViewScreen screen ||
                 !Sessions.TryGetValue(screen, out var session) || !session.Search.IsVisibleInTree() ||
+                session.CardMenu.IsOpen ||
                 !DeckSettings.RightClickClearsFilters ||
                 IsCardOrFilterUi(viewport.GuiGetHoveredControl(), session) || !ClearFilters(session))
             {
@@ -484,6 +568,17 @@ internal static class DeckSearch
             }
 
             var viewport = session.Search.GetViewport();
+            if (session.CardMenu.IsOpen)
+            {
+                if (!escape)
+                {
+                    return true;
+                }
+                session.CardMenu.Hide();
+                _capturedEscape = true;
+                viewport.SetInputAsHandled();
+                return false;
+            }
             var focus = viewport.GuiGetFocusOwner();
             bool reset = escape || key.Keycode == Key.Backspace;
             if ((!escape && focus is (LineEdit or TextEdit)) || (focus is OptionButton option && option.GetPopup().Visible) ||
@@ -511,7 +606,7 @@ internal static class DeckSearch
     }
 
     private sealed record SearchSession(LineEdit Search, ScrollContainer FilterStrip, Timer Delay, Label NoResults, RichTextLabel BottomLabel,
-        DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards)
+        DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards, DeckCardKeywordMenu CardMenu)
     {
         public string DefaultBottomText { get; } = BottomLabel.Text;
         public bool DefaultBottomBbcode { get; } = BottomLabel.BbcodeEnabled;
@@ -519,8 +614,35 @@ internal static class DeckSearch
         public string Query { get; set; } = "";
         public string AppliedQuery { get; set; } = "";
         public SearchHeading AppliedHeading { get; set; } = SearchHeading.Empty;
-        public Dictionary<CardModel, List<DeckQuickFilters.Entry>> AppliedFilters { get; } =
+        public Dictionary<CardFilterKey, CardMenuFilter> CardFilters { get; } = [];
+        public IEnumerable<FilterSelection> Selections => Filters.Cast<FilterSelection>().Concat(CardFilters.Values);
+        public Dictionary<CardModel, (List<DeckQuickFilters.Entry>? Icons, List<string>? Keywords)> AppliedFilters { get; } =
             new(ReferenceEqualityComparer.Instance);
+    }
+
+    internal enum CardFilterKind { Keyword, Cost, Type }
+
+    internal readonly record struct CardFilterKey(CardFilterKind Kind, int Value, string Query);
+
+    internal readonly record struct CardFilterOption(string Title, CardFilterKind Kind = CardFilterKind.Keyword, int Value = 0)
+    {
+        public CardFilterKey Key => new(Kind, Value, Kind == CardFilterKind.Keyword ? Normalize(Title).ToUpperInvariant() : "");
+    }
+
+    private sealed class CardMenuFilter(string title, CardFilterKey key) : FilterSelection
+    {
+        public string Title { get; } = title;
+        public CardFilterKey Key { get; } = key;
+        public FilterMode Mode { get; private set; }
+        public void SetMode(FilterMode mode) => Mode = mode;
+
+        public bool Matches(CardModel card, CardModel preview, string? description, bool japanese) => Key.Kind switch
+        {
+            CardFilterKind.Cost => DeckSortGroups.GetCostKey(preview) == Key.Value,
+            CardFilterKind.Type => (int)preview.Type == Key.Value,
+            _ => MatchesName(card.Title, card.Id.Entry, Key.Query, japanese) ||
+                MatchesDescription(description!, Key.Query, japanese),
+        };
     }
 
     internal sealed record SearchHeading(string Text, IReadOnlyList<SearchHighlightRange> Exclusions)
