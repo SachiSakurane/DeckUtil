@@ -83,8 +83,12 @@ internal static class DeckSortGroups
         }
 
         string resultsHeading = DeckSearch.GetAppliedHeading(screen);
-        if (resultsHeading.Length != 0)
+        if (resultsHeading.Length != 0 || !DeckSettings.ShowSortSeparators)
         {
+            if (resultsHeading.Length == 0 && kind == GroupKind.Act)
+            {
+                __0 = OrderAcquisitionCards(__0, GetAcquisitionActs(__0));
+            }
             kind = GroupKind.None;
         }
         if (kind == GroupKind.None && resultsHeading.Length == 0 && !Views.TryGetValue(__instance, out _))
@@ -117,8 +121,7 @@ internal static class DeckSortGroups
         if (kind == GroupKind.Act)
         {
             // Keep cards with missing history in the same section, even when their raw floors differ.
-            cards = cards.Select((card, index) => (Card: card, Key: keys[index]))
-                .Where(item => !view.IsCollapsed(kind, item.Key)).OrderBy(item => item.Key).Select(item => item.Card).ToArray();
+            cards = OrderAcquisitionCards(cards, keys, view);
         }
         else if (sections.Any(section => section.Collapsed))
         {
@@ -126,6 +129,11 @@ internal static class DeckSortGroups
         }
         return sections;
     }
+
+    private static CardModel[] OrderAcquisitionCards(IReadOnlyList<CardModel> cards, int[] keys, GroupView? view = null) =>
+        cards.Select((card, index) => (Card: card, Key: keys[index]))
+            .Where(item => view is null || !view.IsCollapsed(GroupKind.Act, item.Key))
+            .OrderBy(item => item.Key).Select(item => item.Card).ToArray();
 
     [HarmonyFinalizer, HarmonyPatch(nameof(NCardGrid.SetCards))]
     private static void RestoreCostComparers(Action? __state) => __state?.Invoke();

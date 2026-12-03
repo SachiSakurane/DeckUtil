@@ -367,7 +367,8 @@ internal static class DeckSearch
 
             var viewport = session.Search.GetViewport();
             var focus = viewport.GuiGetFocusOwner();
-            if (focus is LineEdit or TextEdit || (focus is OptionButton option && option.GetPopup().Visible))
+            if (focus is LineEdit or TextEdit || (focus is OptionButton option && option.GetPopup().Visible) ||
+                (focus is MenuButton menu && (key.Keycode != Key.Backspace || menu.GetPopup().Visible)))
             {
                 return true;
             }

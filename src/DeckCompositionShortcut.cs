@@ -56,7 +56,8 @@ internal static class DeckCompositionShortcut
         var focus = viewport.GuiGetFocusOwner();
         bool viewingDeck = ActiveScreenContext.Instance.GetCurrentScreen() is NDeckViewScreen;
         if ((!viewingDeck && (!CanUseShortcut(deck) || focus is LineEdit or TextEdit)) ||
-            (focus is OptionButton option && option.GetPopup().Visible))
+            (focus is OptionButton option && option.GetPopup().Visible) ||
+            (focus is MenuButton menu && menu.GetPopup().Visible))
         {
             return true;
         }

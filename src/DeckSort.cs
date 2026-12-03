@@ -171,6 +171,18 @@ internal static class DeckSort
         var (filters, search) = DeckSearch.Attach(__instance, row, font, fontSize, ____player,
             () => DisplayCards(__instance));
         search.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
+        var settings = DeckSettings.Attach(__instance, row.GetParent<Control>(), font, fontSize);
+        const float settingsSize = 42;
+        const float settingsGap = 8;
+        settings.AnchorLeft = settings.AnchorRight = 1;
+        settings.AnchorTop = settings.AnchorBottom = TabVisibleFraction * 0.5f;
+        settings.OffsetLeft = settingsGap;
+        settings.OffsetRight = settingsGap + settingsSize;
+        settings.OffsetTop = -settingsSize * 0.5f;
+        settings.OffsetBottom = settingsSize * 0.5f;
+        search.FocusNeighborRight = settings.GetPath();
+        settings.FocusNeighborLeft = search.GetPath();
+        settings.FocusNeighborBottom = direction.FocusNeighborBottom;
         // The game's _Ready already drew the cards before the filter controls were attached.
         DeckSearch.InitializeCounts(__instance, ____cards, ____pile.Type, ____grid.IsShowingUpgrades);
 
