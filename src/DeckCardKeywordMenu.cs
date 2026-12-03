@@ -118,10 +118,10 @@ internal sealed class DeckCardKeywordMenu
         }
         options.Add(CardFilterOption.ForType(model.Type));
         bool upgraded = (baseCard ?? model).IsUpgraded;
-        string upgradeLabel = japanese ? (upgraded ? "強化済み" : "未強化") : (upgraded ? "Upgraded" : "Unupgraded");
+        string upgradeLabel = DeckText.Get(upgraded ? "search.upgraded" : "search.unupgraded");
         options.Add(new CardFilterOption(upgradeLabel, CardFilterKind.Upgrade, upgraded ? 1 : 0));
         options.AddRange(GetKeywords(model.Title, GetDescriptionLabel(card).Text, japanese).Select(term => new CardFilterOption(term)));
-        var buttons = options.Select(option => AddItem(option, japanese)).ToArray();
+        var buttons = options.Select(AddItem).ToArray();
         for (int index = 0; index < buttons.Length; index++)
         {
             var previous = buttons[(index + buttons.Length - 1) % buttons.Length].GetPath();
@@ -153,12 +153,13 @@ internal sealed class DeckCardKeywordMenu
     internal static Vector2 GetMenuPosition(Rect2 viewport, Vector2 pointer, Vector2 menuSize) =>
         (pointer - new Vector2(menuSize.X, 0)).Clamp(viewport.Position, viewport.End - menuSize);
 
-    private Button AddItem(CardFilterOption option, bool japanese)
+    private Button AddItem(CardFilterOption option)
     {
         string term = option.DisplayTitle;
+        string[] captionParts = DeckText.Get("search.keywordAction").Split("{0}");
         var button = new Button
         {
-            AccessibilityName = japanese ? $"{term}で検索" : $"Search for {term}",
+            AccessibilityName = string.Join(term, captionParts),
         };
         button.AddThemeStyleboxOverride("normal", new StyleBoxEmpty());
         var hover = _screen.GetThemeStylebox("hover", "PopupMenu");
@@ -174,15 +175,17 @@ internal sealed class DeckCardKeywordMenu
         caption.OffsetRight = -ItemPadding;
         var mode = _getMode(option);
         var termColor = mode == FilterMode.Exclude ? ExcludedColor : KeywordColor;
-        if (japanese)
+        var textColor = _screen.GetThemeColor("font_color", "PopupMenu");
+        for (int index = 0; index < captionParts.Length; index++)
         {
-            AddLabel(term, termColor);
-            AddLabel("で検索", _screen.GetThemeColor("font_color", "PopupMenu"));
-        }
-        else
-        {
-            AddLabel("Search for ", _screen.GetThemeColor("font_color", "PopupMenu"));
-            AddLabel(term, termColor);
+            if (index > 0)
+            {
+                AddLabel(term, termColor);
+            }
+            if (captionParts[index].Length > 0)
+            {
+                AddLabel(captionParts[index], textColor);
+            }
         }
         if (mode == FilterMode.Include)
         {

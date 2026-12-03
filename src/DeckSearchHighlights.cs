@@ -106,7 +106,7 @@ internal static class DeckSearchHighlights
                     continue;
                 }
             }
-            if (language is "jpn" or "eng" && filter.Pattern is { } pattern)
+            if (filter.GetHighlightPattern(language) is { } pattern)
             {
                 var effects = SearchHighlightRanges.ForEffects(description, pattern);
                 if (effects.Count != 0)

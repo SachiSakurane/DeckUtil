@@ -556,7 +556,6 @@ internal static class DeckSortGroups
 
                 var font = Screen.GetNode<Control>("%ObtainedSorter").GetNode<Label>("%Label").GetThemeFont("font");
                 string cost = Kind == GroupKind.Cost ? new LocString("gameplay_ui", "SORT_COST").GetRawText() : "";
-                bool japanese = LocManager.Instance.Language == "jpn";
                 if (ResultsHeading.Text.Length != 0)
                 {
                     float top = DeckGroupLayout.SpaceAboveHeader;
@@ -565,9 +564,9 @@ internal static class DeckSortGroups
                         canClear ? ToggleWidth + 8 : 0, ResultsHeading.Exclusions);
                     if (canClear)
                     {
-                        string clearLabel = japanese ? "フィルター解除" : "Clear filters";
+                        string clearLabel = DeckText.Get("groups.clear");
                         var clear = AddHeadingButton(ClearFiltersButtonName, "×", clearLabel, top, layout.Width, font);
-                        clear.TooltipText = $"{clearLabel} (Esc)";
+                        clear.TooltipText = DeckText.Get("groups.clearTooltip");
                         clear.Pressed += () => DeckSearch.ClearFilters(Screen);
                     }
                 }
@@ -577,10 +576,10 @@ internal static class DeckSortGroups
                     string number = group.Key.ToString(CultureInfo.CurrentCulture);
                     string name = Kind switch
                     {
-                        GroupKind.Act when group.Key == UnknownAcquisition => japanese ? "取得Act不明" : "Unknown Act",
-                        GroupKind.Act when group.Key == StarterGroup => japanese ? "スターター" : "Starter deck",
+                        GroupKind.Act when group.Key == UnknownAcquisition => DeckText.Get("groups.unknownAct"),
+                        GroupKind.Act when group.Key == StarterGroup => DeckText.Get("groups.starter"),
                         GroupKind.Act when group.Key <= _acts.Count => _acts[group.Key - 1].Title.GetRawText(),
-                        GroupKind.Act => $"Act {number}",
+                        GroupKind.Act => DeckText.Format("groups.act", number),
                         GroupKind.Type => ((CardType)group.Key).ToLocString().GetFormattedText(),
                         _ => group.Key switch
                         {
@@ -590,7 +589,7 @@ internal static class DeckSortGroups
                         },
                     };
                     AddHeading(name, group.Count, section.Top, layout.Width, font, ToggleWidth + 8);
-                    AddToggle(group, name, section.Top, layout.Width, font, japanese);
+                    AddToggle(group, name, section.Top, layout.Width, font);
                 }
             }
             _headings.Show();
@@ -609,10 +608,9 @@ internal static class DeckSortGroups
             }
         }
 
-        private void AddToggle(DeckGroupLayout.Group group, string name, float top, float width, Font font, bool japanese)
+        private void AddToggle(DeckGroupLayout.Group group, string name, float top, float width, Font font)
         {
-            string label = japanese
-                ? $"{name}を{(group.Collapsed ? "開く" : "閉じる")}" : $"{(group.Collapsed ? "Expand" : "Collapse")} {name}";
+            string label = DeckText.Format(group.Collapsed ? "groups.expand" : "groups.collapse", name);
             var toggle = AddHeadingButton($"DeckUtilSectionToggle{group.Key}", group.Collapsed ? "+" : "−", label,
                 top, width, font);
             toggle.Pressed += () =>

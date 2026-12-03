@@ -1,5 +1,4 @@
 using Godot;
-using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 
 namespace DeckUtil;
@@ -60,8 +59,7 @@ internal static class DeckSettings
 
     internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize, System.Action openList)
     {
-        bool japanese = LocManager.Instance.Language == "jpn";
-        string settingsLabel = japanese ? "DeckUtilの設定" : "DeckUtil settings";
+        string settingsLabel = DeckText.Get("settings.title");
         var button = new MenuButton
         {
             Name = "DeckUtilSettings",
@@ -79,13 +77,13 @@ internal static class DeckSettings
         var menu = button.GetPopup();
         menu.AddThemeFontOverride("font", font);
         menu.AddThemeFontSizeOverride("font_size", fontSize);
-        menu.AddCheckItem(japanese ? "セパレーターを表示" : "Show separators");
-        menu.AddCheckItem(japanese ? "欄外の右クリックでフィルター解除" : "Right-click outside to clear filters");
-        string shortcutLabel = japanese ? "デッキサマリーのキーを変更" : "Deck summary key";
+        menu.AddCheckItem(DeckText.Get("settings.separators"));
+        menu.AddCheckItem(DeckText.Get("settings.rightClickClears"));
+        string shortcutLabel = DeckText.Get("settings.summaryKey");
         menu.AddItem(ShortcutMenuText());
-        menu.AddCheckItem(japanese ? "デッキサマリーの表示をトグルにする" : "Toggle deck summary visibility");
-        menu.AddCheckItem(japanese ? "リストを別ウィンドウに表示" : "Show deck list in a separate window");
-        var keyDialog = CreateSummaryKeyDialog(button, font, fontSize, japanese, shortcutLabel, key =>
+        menu.AddCheckItem(DeckText.Get("settings.summaryToggle"));
+        menu.AddCheckItem(DeckText.Get("settings.showList"));
+        var keyDialog = CreateSummaryKeyDialog(button, font, fontSize, shortcutLabel, key =>
         {
             _summaryShortcut = key;
             SaveValue(SummaryShortcutKey, (long)key);
@@ -157,16 +155,17 @@ internal static class DeckSettings
         };
         return button;
 
-        string ShortcutMenuText() => $"{shortcutLabel} ({OS.GetKeycodeString(SummaryShortcut)})";
+        string ShortcutMenuText() =>
+            DeckText.Format("settings.summaryKeyWithValue", shortcutLabel, OS.GetKeycodeString(SummaryShortcut));
     }
 
-    private static AcceptDialog CreateSummaryKeyDialog(MenuButton owner, Font font, int fontSize, bool japanese,
+    private static AcceptDialog CreateSummaryKeyDialog(MenuButton owner, Font font, int fontSize,
         string title, System.Action<Key> save)
     {
         var dialog = new AcceptDialog
         {
             Title = title,
-            DialogText = japanese ? "割り当てるキーを押してください。Esc でキャンセル。" : "Press a key to assign it. Press Esc to cancel.",
+            DialogText = DeckText.Get("settings.pressKey"),
             DialogCloseOnEscape = false,
             Exclusive = true,
         };
@@ -174,7 +173,7 @@ internal static class DeckSettings
         dialog.GetLabel().AddThemeFontOverride("font", font);
         dialog.GetLabel().AddThemeFontSizeOverride("font_size", fontSize);
         var cancel = dialog.GetOkButton();
-        cancel.Text = japanese ? "キャンセル" : "Cancel";
+        cancel.Text = DeckText.Get("settings.cancel");
         cancel.AddThemeFontOverride("font", font);
         cancel.AddThemeFontSizeOverride("font_size", fontSize);
 

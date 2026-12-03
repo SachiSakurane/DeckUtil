@@ -96,16 +96,15 @@ internal static class DeckCompositionTooltip
     private static void SetComposition(RichTextLabel description, IReadOnlyList<CardModel> cards)
     {
         string language = LocManager.Instance.Language;
-        bool japanese = language == "jpn";
         var content = description.GetParent<VBoxContainer>();
         var font = description.GetThemeFont("normal_font");
         content.AddThemeConstantOverride("separation", 5);
-        var costChart = CreateSection(japanese ? "コスト分布" : "Cost distribution", font);
+        var costChart = CreateSection(DeckText.Get("summary.costDistribution", language), font);
         costChart.AddChild(DeckCostChart.Create(cards, font));
         content.AddChild(costChart);
         if (cards.Count == 0)
         {
-            description.Text = japanese ? "デッキにカードがありません。" : "The deck is empty.";
+            description.Text = DeckText.Get("summary.empty", language);
             return;
         }
 
@@ -134,7 +133,7 @@ internal static class DeckCompositionTooltip
             int count = group.Count();
             string color = GetTypeColor(group.Key);
             int blockCount = group.Key == CardType.Skill
-                ? group.Count(card => DeckSearch.HasDeckBlockEffect(card, language))
+                ? DeckSearch.CountDeckBlockEffects(group)
                 : 0;
             var first = AddSegment(segments, blockCount > 0 ? BlockSkillColor : color,
                 blockCount > 0 ? blockCount : count);
@@ -150,7 +149,7 @@ internal static class DeckCompositionTooltip
             counts.Add((first, last, count.ToString(CultureInfo.InvariantCulture), Color.FromHtml(color)));
         }
 
-        var chart = CreateSection(japanese ? "カードタイプ" : "Card types", font);
+        var chart = CreateSection(DeckText.Get("summary.cardTypes", language), font);
         chart.CustomMinimumSize = new Vector2(description.CustomMinimumSize.X, 0);
         chart.AddChild(CreateCountRow(font, segments, counts));
         chart.AddChild(bar);

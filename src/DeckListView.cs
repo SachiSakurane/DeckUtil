@@ -33,7 +33,6 @@ internal sealed class DeckListView
     private readonly Window _window = new()
     {
         Name = "DeckUtilDeckList",
-        Title = "DeckUtil - Deck List",
         // Godot rejects changes to ForceNative on a visible Window, including a newly constructed one.
         Visible = false,
         ForceNative = true,
@@ -63,6 +62,7 @@ internal sealed class DeckListView
     private DeckListView(NGame game)
     {
         _game = game;
+        _window.Title = DeckText.Get("list.title");
         _costFont = GD.Load<Font>("res://themes/kreon_bold_shared.tres");
         _starIcon = GD.Load<Texture2D>("res://images/ui/combat/energy_star.png");
         var background = new ColorRect { Color = new Color("171622") };
@@ -333,7 +333,7 @@ internal sealed class DeckListView
         bool previewUpgrades = _grid?.IsShowingUpgrades == true;
         string language = LocManager.Instance.Language;
         var titleFont = FontManager.GetSubstituteFont(language, FontType.Bold) ?? _costFont;
-        _empty.Text = language == "jpn" ? "表示するカードがありません" : "No cards to display";
+        _empty.Text = DeckText.Get("list.empty", language);
         _empty.AddThemeFontOverride("font", titleFont);
         _empty.Visible = cards.Length == 0;
         while (_rows.Count < cards.Length)

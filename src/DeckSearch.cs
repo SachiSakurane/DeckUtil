@@ -28,6 +28,8 @@ namespace DeckUtil;
 internal static class DeckSearch
 {
     private static readonly ConditionalWeakTable<NDeckViewScreen, SearchSession> Sessions = new();
+    [ThreadStatic]
+    private static bool _changingLanguageForSearch;
     internal static readonly AccessTools.FieldRef<NGridCardHolder, CardModel?> GetBaseCard =
         AccessTools.FieldRefAccess<NGridCardHolder, CardModel?>("_baseCard");
     private static readonly Lazy<Dictionary<string, string>> JapaneseReadings =
@@ -45,7 +47,6 @@ internal static class DeckSearch
     public static (DeckQuickFilters.Entry[] Filters, LineEdit Search) Attach(NDeckViewScreen screen,
         HBoxContainer row, Font font, int fontSize, Player player, Action refreshCards)
     {
-        bool japanese = LocManager.Instance.Language == "jpn";
         string energyIconPath = player.Character.CardPool.EnergyIconPath;
         const float scrollbarHalfHeight = 2;
         var strip = new ScrollContainer
@@ -88,7 +89,7 @@ internal static class DeckSearch
             }
         };
         var tooltip = new QuickFilterTooltip(screen, scrollbar);
-        var filters = DeckQuickFilters.Attach(keywordRow, font, japanese, energyIconPath, tooltip, (entry, mode, extend) =>
+        var filters = DeckQuickFilters.Attach(keywordRow, font, energyIconPath, tooltip, (entry, mode, extend) =>
         {
             if (Sessions.TryGetValue(screen, out var current))
             {
@@ -106,6 +107,18 @@ internal static class DeckSearch
         search.AddThemeFontOverride("font", font);
         search.AddThemeFontSizeOverride("font_size", fontSize);
         row.AddChild(search);
+        var suggestions = new MenuButton
+        {
+            Text = DeckText.Get("search.options"),
+            Flat = false,
+            Visible = false,
+        };
+        suggestions.AddThemeFontOverride("font", font);
+        suggestions.AddThemeFontSizeOverride("font_size", fontSize);
+        row.AddChild(suggestions);
+        var suggestionMenu = suggestions.GetPopup();
+        suggestionMenu.AddThemeFontOverride("font", font);
+        suggestionMenu.AddThemeFontSizeOverride("font_size", fontSize);
 
         var noResults = new Label
         {
@@ -132,7 +145,7 @@ internal static class DeckSearch
             key => GetCardFilterMode(screen, key));
         var bottomLabel = screen.GetNode<RichTextLabel>("%BottomLabel");
         var session = new SearchSession(search, strip, delay, noResults, bottomLabel, filters, player, refreshCards, cardMenu,
-            propertyIcons);
+            propertyIcons, suggestions);
         Sessions.Add(screen, session);
         bool clearHintPressed = false;
         bottomLabel.GuiInput += input =>
@@ -154,11 +167,22 @@ internal static class DeckSearch
         search.TextChanged += text =>
         {
             string query = Normalize(text);
-            if (query != session.Query)
+            if (query != session.Query || session.Target is not null)
             {
                 session.Query = query;
+                session.Target = null;
+                UpdateSuggestions(session);
                 delay.Start();
             }
+        };
+        suggestionMenu.IndexPressed += index =>
+        {
+            var target = session.SuggestionItems[(int)index];
+            session.Target = target;
+            search.Text = target.Title;
+            session.Query = Normalize(target.Title);
+            UpdateSuggestions(session);
+            refreshCards();
         };
         search.TextSubmitted += _ =>
         {
@@ -170,6 +194,51 @@ internal static class DeckSearch
         screen.GetNode<NTickbox>("%Upgrades").Toggled += _ => refreshCards();
         return (filters, search);
     }
+
+    private static void UpdateSuggestions(SearchSession session)
+    {
+        var popup = session.Suggestions.GetPopup();
+        popup.Clear();
+        session.SuggestionItems.Clear();
+        string query = session.Query;
+        if (query.Length != 0 && session.Target is null)
+        {
+            string language = LocManager.Instance.Language;
+            foreach (var entry in session.Filters)
+            {
+                if (MatchesEffectSearchTerm(entry.Kind, entry.Title, language, query))
+                {
+                    AddSuggestion(new SearchTarget(entry.Title, entry, null));
+                }
+            }
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var card in session.SearchableCards)
+            {
+                string id = card.Id.Entry;
+                string title = card.Title;
+                string? reading = language == "jpn" ? GetNameReading(id) : null;
+                if ((SearchTermEquals(title, query) || (reading is not null && SearchTermEquals(reading, query))) &&
+                    seen.Add(id))
+                {
+                    AddSuggestion(new SearchTarget(title, null, id));
+                }
+            }
+        }
+        session.Suggestions.Visible = session.SuggestionItems.Count != 0;
+
+        void AddSuggestion(SearchTarget target)
+        {
+            session.SuggestionItems.Add(target);
+            popup.AddItem(target.Caption);
+        }
+    }
+
+    internal static bool MatchesEffectSearchTerm(DeckQuickFilters.Id id, string title, string language, string normalizedQuery) =>
+        SearchTermEquals(title, normalizedQuery) ||
+        (DeckText.Find($"search.alias.{id}", language) is { } alias && SearchTermEquals(alias, normalizedQuery));
+
+    private static bool SearchTermEquals(string term, string normalizedQuery) =>
+        Normalize(term).Equals(normalizedQuery, StringComparison.OrdinalIgnoreCase);
 
     internal static bool HasActiveFilters(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) && session.Selections.Any(filter => filter.Mode != FilterMode.None);
@@ -233,10 +302,12 @@ internal static class DeckSearch
     {
         bool changed = session.CardFilters.Count != 0;
         session.CardFilters.Clear();
-        if (clearSearch && (session.Search.Text.Length != 0 || session.AppliedQuery.Length != 0))
+        if (clearSearch && (session.Search.Text.Length != 0 || session.AppliedQuery.Length != 0 || session.Target is not null))
         {
+            session.Target = null;
             session.Query = "";
             session.Search.Text = "";
+            UpdateSuggestions(session);
             changed = true;
         }
         foreach (var filter in session.Filters)
@@ -279,11 +350,20 @@ internal static class DeckSearch
         PileType pile, bool showUpgrades)
     {
         session.Delay.Stop();
+        if (!ReferenceEquals(session.SearchableCards, cards))
+        {
+            session.SearchableCards = cards;
+            if (!session.Suggestions.GetPopup().Visible)
+            {
+                UpdateSuggestions(session);
+            }
+        }
         string query = session.Query;
-        session.AppliedQuery = query;
+        var target = session.Target;
+        var searchedEffect = target?.Effect;
+        session.AppliedQuery = searchedEffect is not null ? "" : query;
         string language = LocManager.Instance.Language;
         bool japanese = language == "jpn";
-        bool useEnglishEffects = language is not ("jpn" or "eng");
         var filters = session.Filters;
         bool strikeAvailable = DeckQuickFilters.IsStrikeAvailable(session.Player.Relics, cards);
         bool etherealAvailable = DeckQuickFilters.IsEtherealAvailable(session.Player.Character, cards);
@@ -296,26 +376,40 @@ internal static class DeckSearch
         session.AppliedFilters.Clear();
         session.PropertyIcons.ResetCounts();
         bool hasKeywords = session.CardFilters.Keys.Any(key => key.Kind == CardFilterKind.Keyword);
-        foreach (var card in cards)
+        var previews = cards.Select(card => PreparePreview(card, showUpgrades)).ToArray();
+        string[] englishDescriptions = cards.Count == 0 ? [] : WithEnglishLocalization(() =>
+            previews.Select(preview => RenderDescription(preview.Preview, pile, preview.Upgraded)).ToArray());
+        for (int cardIndex = 0; cardIndex < cards.Count; cardIndex++)
         {
-            bool matchesName = query.Length == 0 || MatchesName(card.Title, card.Id.Entry, query, japanese);
-            var (preview, upgraded) = PreparePreview(card, showUpgrades);
-            string? description = !matchesName || !useEnglishEffects || hasKeywords ? RenderDescription(preview, pile, upgraded) : null;
-            bool matchesSearch = matchesName || MatchesDescription(description!, query, japanese);
+            var card = cards[cardIndex];
+            var (preview, upgraded) = previews[cardIndex];
+            string englishDescription = englishDescriptions[cardIndex];
+            bool matchesName = target is null &&
+                (query.Length == 0 || MatchesName(card.Title, card.Id.Entry, query, japanese));
+            bool needsLocalizedDescription = hasKeywords || (target is null && !matchesName);
+            string? description = null;
+            if (needsLocalizedDescription)
+            {
+                description = language == "eng" ? englishDescription : RenderDescription(preview, pile, upgraded);
+            }
             int cost = DeckSortGroups.GetCostKey(preview);
             session.PropertyIcons.CountDeckCard(cost, preview.Type);
 
-            string effects = DeckQuickFilters.GetEffectText(useEnglishEffects
-                ? RenderDescriptionInEnglish(preview, pile, upgraded)
-                : description!);
+            string effects = DeckQuickFilters.GetEffectText(englishDescription);
             bool hasCalculatedHits = preview.DynamicVars.ContainsKey("CalculatedHits");
+            bool matchesSearch = target switch
+            {
+                { Effect: { } effect } => effect.Matches(card, effects, hasCalculatedHits),
+                { CardId: { } id } => card.Id.Entry == id,
+                _ => matchesName || MatchesDescription(description!, query, japanese),
+            };
             List<int>? matchingEffects = null;
             List<string>? includedKeywords = null;
             int matchedIncludes = 0;
             bool matchesExcluded = false;
             for (int index = 0; index < filters.Length; index++)
             {
-                if (filters[index].Matches(card, effects, hasCalculatedHits))
+                if (filters[index] == searchedEffect ? matchesSearch : filters[index].Matches(card, effects, hasCalculatedHits))
                 {
                     deckCounts[index]++;
                     if (matchesSearch)
@@ -363,7 +457,7 @@ internal static class DeckSearch
                 filters[index].SetMode(FilterMode.None);
             }
         }
-        string searchText = query.Length == 0 ? "" : session.Search.Text.Trim();
+        string searchText = target?.Caption ?? (query.Length == 0 ? "" : session.Search.Text.Trim());
         string[] included = session.Selections.Where(filter => filter.Mode == FilterMode.Include).Select(filter => filter.Title).ToArray();
         string[] excluded = session.Selections.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => filter.Title).ToArray();
         session.AppliedHeading = SearchHeading.Create(searchText, included, excluded);
@@ -383,7 +477,7 @@ internal static class DeckSearch
                 foreach (int index in matchingEffects)
                 {
                     resultCounts[index]++;
-                    if (modes[index] == FilterMode.Include)
+                    if (modes[index] == FilterMode.Include || filters[index] == searchedEffect)
                     {
                         (icons ??= []).Add(filters[index]);
                     }
@@ -402,7 +496,7 @@ internal static class DeckSearch
         session.NoResults.Visible = filtering && results.Count == 0;
         session.BottomLabel.BbcodeEnabled = filtering || session.DefaultBottomBbcode;
         session.BottomLabel.MouseFilter = filtering ? Control.MouseFilterEnum.Stop : session.DefaultBottomMouseFilter;
-        string clearHint = japanese ? "ESCか、ここをクリックしてフィルターを解除。" : "Press ESC or click here to clear filters";
+        string clearHint = DeckText.Get("search.clearHint", language);
         session.BottomLabel.Text = filtering
             ? $"[u]{clearHint}[/u]"
             : session.DefaultBottomText;
@@ -471,27 +565,53 @@ internal static class DeckSearch
     private static string RenderDescription(CardModel preview, PileType pile, bool upgraded) =>
         upgraded ? preview.GetDescriptionForUpgradePreview() : preview.GetDescriptionForPile(pile, null);
 
-    internal static bool HasDeckBlockEffect(CardModel card, string language)
+    internal static int CountDeckBlockEffects(IEnumerable<CardModel> cards)
     {
-        var (preview, upgraded) = PreparePreview(card, showUpgrades: false);
-        string description = language is "jpn" or "eng"
-            ? RenderDescription(preview, PileType.Deck, upgraded)
-            : RenderDescriptionInEnglish(preview, PileType.Deck, upgraded);
-        return DeckQuickFilters.MatchesBlockEffect(DeckQuickFilters.GetEffectText(description), language == "jpn");
+        var previews = cards.Select(card => PreparePreview(card, showUpgrades: false)).ToArray();
+        return previews.Length == 0 ? 0 : WithEnglishLocalization(() => previews.Count(preview =>
+            DeckQuickFilters.MatchesBlockEffect(DeckQuickFilters.GetEffectText(
+                RenderDescription(preview.Preview, PileType.Deck, preview.Upgraded)))));
     }
 
-    private static string RenderDescriptionInEnglish(CardModel preview, PileType pile, bool upgraded)
+    private static T WithEnglishLocalization<T>(Func<T> render)
     {
         var localization = LocManager.Instance;
-        localization.StartOverridingLanguageAsEnglish();
+        if (localization.Language == "eng")
+        {
+            return render();
+        }
+
+        ChangeLanguageForSearch(localization.StartOverridingLanguageAsEnglish);
         try
         {
-            return RenderDescription(preview, pile, upgraded);
+            return render();
         }
         finally
         {
-            localization.StopOverridingLanguageAsEnglish();
+            ChangeLanguageForSearch(localization.StopOverridingLanguageAsEnglish);
         }
+    }
+
+    private static void ChangeLanguageForSearch(Action changeLanguage)
+    {
+        bool previous = _changingLanguageForSearch;
+        _changingLanguageForSearch = true;
+        try
+        {
+            changeLanguage();
+        }
+        finally
+        {
+            _changingLanguageForSearch = previous;
+        }
+    }
+
+    [HarmonyPatch(typeof(LocManager), "TriggerLocaleChange")]
+    private static class SearchLocaleNotificationPatch
+    {
+        // Search renders against English tables on this thread and immediately restores the UI language.
+        [HarmonyPrefix]
+        private static bool NotifyLocaleChange() => !_changingLanguageForSearch;
     }
 
     private static bool MatchesDescription(string description, string query, bool japanese)
@@ -572,6 +692,7 @@ internal static class DeckSearch
             for (Node? target = hovered; target is not null; target = target.GetParent())
             {
                 if (target is NCard or NCardHolder || target == session.FilterStrip || target == session.Search ||
+                    target == session.Suggestions ||
                     session.PropertyIcons.Contains(target) ||
                     (target is Button && target.Name == DeckSortGroups.ClearFiltersButtonName))
                 {
@@ -655,15 +776,23 @@ internal static class DeckSearch
     private readonly record struct FilterCandidate(CardModel Card, int Cost, CardType Type, int MatchedIncludes,
         List<int>? MatchingEffects, List<string>? Keywords);
 
+    private sealed record SearchTarget(string Title, DeckQuickFilters.Entry? Effect, string? CardId)
+    {
+        public string Caption => DeckText.Format(Effect is null ? "search.cardOption" : "search.effectOption", Title);
+    }
+
     private sealed record SearchSession(LineEdit Search, ScrollContainer FilterStrip, Timer Delay, Label NoResults, RichTextLabel BottomLabel,
         DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards, DeckCardKeywordMenu CardMenu,
-        DeckCardPropertyIcons PropertyIcons)
+        DeckCardPropertyIcons PropertyIcons, MenuButton Suggestions)
     {
         public string DefaultBottomText { get; } = BottomLabel.Text;
         public bool DefaultBottomBbcode { get; } = BottomLabel.BbcodeEnabled;
         public Control.MouseFilterEnum DefaultBottomMouseFilter { get; } = BottomLabel.MouseFilter;
         public string Query { get; set; } = "";
         public string AppliedQuery { get; set; } = "";
+        public SearchTarget? Target { get; set; }
+        public List<SearchTarget> SuggestionItems { get; } = [];
+        public IReadOnlyList<CardModel> SearchableCards { get; set; } = [];
         public SearchHeading AppliedHeading { get; set; } = SearchHeading.Empty;
         public IReadOnlyList<CardModel>? FilteredCards { get; set; }
         public Dictionary<CardFilterKey, CardMenuFilter> CardFilters { get; } = [];
@@ -678,7 +807,8 @@ internal static class DeckSearch
 
     internal readonly record struct CardFilterOption(string Title, CardFilterKind Kind = CardFilterKind.Keyword, int Value = 0)
     {
-        public string DisplayTitle => Kind == CardFilterKind.Keyword && Title == "引く" ? "ドロー" : Title;
+        public string DisplayTitle => Kind == CardFilterKind.Keyword && Title == "引く"
+            ? DeckText.Get("filters.Draw", "jpn") : Title;
         public CardFilterKey Key => new(Kind, Value, Kind == CardFilterKind.Keyword ? Normalize(Title).ToUpperInvariant() : "");
 
         public static CardFilterOption ForCost(int cost)
