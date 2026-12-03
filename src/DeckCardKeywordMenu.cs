@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Godot;
@@ -9,6 +8,7 @@ using MegaCrit.Sts2.addons.mega_text;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.UI;
 using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
 using MegaCrit.Sts2.Core.Nodes.Screens;
@@ -87,9 +87,9 @@ internal sealed class DeckCardKeywordMenu
     {
         if (__0 is not InputEventMouseButton { ButtonIndex: MouseButton.Right } ||
             ____currentPressedAction?.ButtonIndex != MouseButton.Right || !____isHovered || !____isClickable ||
-            __instance is not NGridCardHolder { CardNode: { Visibility: ModelVisibility.Visible } card } ||
+            __instance is not NGridCardHolder { CardNode: { Visibility: ModelVisibility.Visible } card } holder ||
             ActiveScreenContext.Instance.GetCurrentScreen() is not NDeckViewScreen screen ||
-            !screen.IsAncestorOf(__instance) || !DeckSearch.ShowCardKeywords(screen, card))
+            !screen.IsAncestorOf(holder) || !DeckSearch.ShowCardKeywords(screen, card, DeckSearch.GetBaseCard(holder)))
         {
             return true;
         }
@@ -98,7 +98,7 @@ internal sealed class DeckCardKeywordMenu
         return false;
     }
 
-    public bool Show(NCard card)
+    public bool Show(NCard card, CardModel? baseCard)
     {
         if (card.Model is not { } model)
         {
@@ -110,18 +110,17 @@ internal sealed class DeckCardKeywordMenu
             _items.RemoveChild(child);
             child.QueueFree();
         }
-        var options = GetKeywords(model.Title, GetDescriptionLabel(card).Text, japanese)
-            .Select(term => new CardFilterOption(term)).ToList();
         int cost = DeckSortGroups.GetCostKey(model);
-        string costText = cost switch
+        var options = new List<CardFilterOption>();
+        if (cost != DeckSortGroups.UnplayableCostKey)
         {
-            DeckSortGroups.XCostKey => "X",
-            DeckSortGroups.UnplayableCostKey => "—",
-            _ => cost.ToString(CultureInfo.CurrentCulture),
-        };
-        string costLabel = new LocString("gameplay_ui", "SORT_COST").GetRawText();
-        options.Add(new CardFilterOption($"{costLabel} {costText}", CardFilterKind.Cost, cost));
-        options.Add(new CardFilterOption(model.Type.ToLocString().GetFormattedText(), CardFilterKind.Type, (int)model.Type));
+            options.Add(CardFilterOption.ForCost(cost));
+        }
+        options.Add(CardFilterOption.ForType(model.Type));
+        bool upgraded = (baseCard ?? model).IsUpgraded;
+        string upgradeLabel = japanese ? (upgraded ? "強化済み" : "未強化") : (upgraded ? "Upgraded" : "Unupgraded");
+        options.Add(new CardFilterOption(upgradeLabel, CardFilterKind.Upgrade, upgraded ? 1 : 0));
+        options.AddRange(GetKeywords(model.Title, GetDescriptionLabel(card).Text, japanese).Select(term => new CardFilterOption(term)));
         var buttons = options.Select(option => AddItem(option, japanese)).ToArray();
         for (int index = 0; index < buttons.Length; index++)
         {
@@ -156,7 +155,7 @@ internal sealed class DeckCardKeywordMenu
 
     private Button AddItem(CardFilterOption option, bool japanese)
     {
-        string term = option.Title;
+        string term = option.DisplayTitle;
         var button = new Button
         {
             AccessibilityName = japanese ? $"{term}で検索" : $"Search for {term}",

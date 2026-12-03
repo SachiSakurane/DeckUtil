@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -27,6 +28,8 @@ namespace DeckUtil;
 internal static class DeckSearch
 {
     private static readonly ConditionalWeakTable<NDeckViewScreen, SearchSession> Sessions = new();
+    internal static readonly AccessTools.FieldRef<NGridCardHolder, CardModel?> GetBaseCard =
+        AccessTools.FieldRefAccess<NGridCardHolder, CardModel?>("_baseCard");
     private static readonly Lazy<Dictionary<string, string>> JapaneseReadings =
         new(() => LoadReadings("DeckUtil.JapaneseCardReadings.json"));
     internal static readonly Lazy<(Dictionary<string, string> Readings, Regex Terms)> JapaneseTextReadings = new(() =>
@@ -57,7 +60,7 @@ internal static class DeckSearch
         };
         row.AddChild(strip);
         var keywordRow = new HBoxContainer { Name = "Keywords" };
-        keywordRow.AddThemeConstantOverride("separation", 8);
+        keywordRow.AddThemeConstantOverride("separation", 4);
         strip.AddChild(keywordRow);
         var scrollbar = strip.GetHScrollBar();
         scrollbar.AddThemeStyleboxOverride("scroll", new StyleBoxEmpty());
@@ -123,10 +126,13 @@ internal static class DeckSearch
         delay.Timeout += refreshCards;
         var cardMenu = new DeckCardKeywordMenu(screen, font, fontSize,
             (option, mode, extend) => ApplyCardFilter(screen, option, mode, extend),
-            option => Sessions.TryGetValue(screen, out var current) &&
-                current.CardFilters.TryGetValue(option.Key, out var filter) ? filter.Mode : FilterMode.None);
+            option => GetCardFilterMode(screen, option.Key));
+        var propertyIcons = new DeckCardPropertyIcons(screen, font, energyIconPath,
+            (option, mode, extend) => ApplyCardFilter(screen, option, mode, extend),
+            key => GetCardFilterMode(screen, key));
         var bottomLabel = screen.GetNode<RichTextLabel>("%BottomLabel");
-        var session = new SearchSession(search, strip, delay, noResults, bottomLabel, filters, player, refreshCards, cardMenu);
+        var session = new SearchSession(search, strip, delay, noResults, bottomLabel, filters, player, refreshCards, cardMenu,
+            propertyIcons);
         Sessions.Add(screen, session);
         bool clearHintPressed = false;
         bottomLabel.GuiInput += input =>
@@ -168,8 +174,12 @@ internal static class DeckSearch
     internal static bool HasActiveFilters(NDeckViewScreen screen) =>
         Sessions.TryGetValue(screen, out var session) && session.Selections.Any(filter => filter.Mode != FilterMode.None);
 
-    internal static bool ShowCardKeywords(NDeckViewScreen screen, NCard card)
-        => Sessions.TryGetValue(screen, out var session) && session.CardMenu.Show(card);
+    internal static bool ShowCardKeywords(NDeckViewScreen screen, NCard card, CardModel? baseCard)
+        => Sessions.TryGetValue(screen, out var session) && session.CardMenu.Show(card, baseCard);
+
+    private static FilterMode GetCardFilterMode(NDeckViewScreen screen, CardFilterKey key) =>
+        Sessions.TryGetValue(screen, out var session) && session.CardFilters.TryGetValue(key, out var filter)
+            ? filter.Mode : FilterMode.None;
 
     private static void ApplyCardFilter(NDeckViewScreen screen, CardFilterOption option, FilterMode mode, bool extendSelection)
     {
@@ -178,7 +188,7 @@ internal static class DeckSearch
             var key = option.Key;
             if (!session.CardFilters.TryGetValue(key, out var filter))
             {
-                filter = new CardMenuFilter(option.Title, key);
+                filter = new CardMenuFilter(option.DisplayTitle, key);
                 session.CardFilters.Add(key, filter);
             }
             ToggleFilter(session, filter, mode, extendSelection);
@@ -282,6 +292,7 @@ internal static class DeckSearch
         var nonExcludedMatches = new List<CardModel>(cards.Count);
         var filterMatches = new List<CardModel>(cards.Count);
         session.AppliedFilters.Clear();
+        session.PropertyIcons.ResetCounts();
         bool hasKeywords = session.CardFilters.Keys.Any(key => key.Kind == CardFilterKind.Keyword);
         foreach (var card in cards)
         {
@@ -289,6 +300,7 @@ internal static class DeckSearch
             var (preview, upgraded) = PreparePreview(card, showUpgrades);
             string? description = !matchesName || !useEnglishEffects || hasKeywords ? RenderDescription(preview, pile, upgraded) : null;
             bool matchesSearch = matchesName || MatchesDescription(description!, query, japanese);
+            session.PropertyIcons.CountCard(DeckSortGroups.GetCostKey(preview), preview.Type, matchesSearch);
 
             string effects = DeckQuickFilters.GetEffectText(useEnglishEffects
                 ? RenderDescriptionInEnglish(preview, pile, upgraded)
@@ -356,6 +368,11 @@ internal static class DeckSearch
         string[] excluded = session.Selections.Where(filter => filter.Mode == FilterMode.Exclude).Select(filter => filter.Title).ToArray();
         session.AppliedHeading = SearchHeading.Create(searchText, included, excluded);
         bool filtering = session.AppliedHeading.Text.Length != 0;
+        foreach (var filter in filters)
+        {
+            filter.UpdateIcon(filtering);
+        }
+        session.PropertyIcons.UpdateDisplay(filtering);
         var results = included.Length != 0 ? filterMatches : nonExcludedMatches;
         session.NoResults.Visible = filtering && results.Count == 0;
         session.BottomLabel.BbcodeEnabled = filtering || session.DefaultBottomBbcode;
@@ -526,6 +543,7 @@ internal static class DeckSearch
             for (Node? target = hovered; target is not null; target = target.GetParent())
             {
                 if (target is NCard or NCardHolder || target == session.FilterStrip || target == session.Search ||
+                    session.PropertyIcons.Contains(target) ||
                     (target is Button && target.Name == DeckSortGroups.ClearFiltersButtonName))
                 {
                     return true;
@@ -606,7 +624,8 @@ internal static class DeckSearch
     }
 
     private sealed record SearchSession(LineEdit Search, ScrollContainer FilterStrip, Timer Delay, Label NoResults, RichTextLabel BottomLabel,
-        DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards, DeckCardKeywordMenu CardMenu)
+        DeckQuickFilters.Entry[] Filters, Player Player, Action RefreshCards, DeckCardKeywordMenu CardMenu,
+        DeckCardPropertyIcons PropertyIcons)
     {
         public string DefaultBottomText { get; } = BottomLabel.Text;
         public bool DefaultBottomBbcode { get; } = BottomLabel.BbcodeEnabled;
@@ -620,13 +639,26 @@ internal static class DeckSearch
             new(ReferenceEqualityComparer.Instance);
     }
 
-    internal enum CardFilterKind { Keyword, Cost, Type }
+    internal enum CardFilterKind { Keyword, Cost, Type, Upgrade }
 
     internal readonly record struct CardFilterKey(CardFilterKind Kind, int Value, string Query);
 
     internal readonly record struct CardFilterOption(string Title, CardFilterKind Kind = CardFilterKind.Keyword, int Value = 0)
     {
+        public string DisplayTitle => Kind == CardFilterKind.Keyword && Title == "引く" ? "ドロー" : Title;
         public CardFilterKey Key => new(Kind, Value, Kind == CardFilterKind.Keyword ? Normalize(Title).ToUpperInvariant() : "");
+
+        public static CardFilterOption ForCost(int cost)
+        {
+            string label = new LocString("gameplay_ui", "SORT_COST").GetRawText();
+            return new($"{label} {GetCostText(cost)}", CardFilterKind.Cost, cost);
+        }
+
+        public static string GetCostText(int cost) =>
+            cost == DeckSortGroups.XCostKey ? "X" : cost.ToString(CultureInfo.CurrentCulture);
+
+        public static CardFilterOption ForType(CardType type) =>
+            new(type.ToLocString().GetFormattedText(), CardFilterKind.Type, (int)type);
     }
 
     private sealed class CardMenuFilter(string title, CardFilterKey key) : FilterSelection
@@ -640,6 +672,7 @@ internal static class DeckSearch
         {
             CardFilterKind.Cost => DeckSortGroups.GetCostKey(preview) == Key.Value,
             CardFilterKind.Type => (int)preview.Type == Key.Value,
+            CardFilterKind.Upgrade => card.IsUpgraded == (Key.Value == 1),
             _ => MatchesName(card.Title, card.Id.Entry, Key.Query, japanese) ||
                 MatchesDescription(description!, Key.Query, japanese),
         };

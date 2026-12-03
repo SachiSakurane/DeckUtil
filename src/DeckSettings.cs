@@ -11,6 +11,7 @@ internal static class DeckSettings
     private const string Section = "deck_view";
     private const string SortSeparatorsKey = "show_sort_separators";
     private const string RightClickClearsFiltersKey = "right_click_clears_filters";
+    private const string ToolboxPositionKey = "property_filter_toolbox_position";
     private const string SummaryShortcutKey = "deck_summary_key";
     private const string SummaryToggleKey = "deck_summary_toggle";
     private const int SortSeparatorsIndex = 0;
@@ -27,6 +28,15 @@ internal static class DeckSettings
     internal static bool RightClickClearsFilters => _rightClickClearsFilters ??= LoadBool(RightClickClearsFiltersKey);
     internal static Key SummaryShortcut => _summaryShortcut ??= LoadSummaryShortcut();
     internal static bool SummaryToggle => _summaryToggle ??= LoadBool(SummaryToggleKey, fallback: false);
+
+    internal static Vector2 LoadToolboxPosition(Vector2 fallback)
+    {
+        var value = LoadValue(ToolboxPositionKey, fallback);
+        var position = value.VariantType == Variant.Type.Vector2 ? value.AsVector2() : fallback;
+        return position.IsFinite() ? position : fallback;
+    }
+
+    internal static void SaveToolboxPosition(Vector2 position) => SaveValue(ToolboxPositionKey, position);
 
     internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize)
     {

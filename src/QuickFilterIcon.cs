@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Godot;
 
@@ -11,18 +12,28 @@ internal static class QuickFilterIcon
     private const int Channels = 4;
     private static readonly Color OutlineColor = new("ffd27b");
     private static readonly Color ExcludeOutlineColor = new("ff7771");
-    private static readonly ConditionalWeakTable<Texture2D, Textures> Cache = new();
+    private static readonly ConditionalWeakTable<Texture2D, Dictionary<Color, Textures>> Cache = new();
 
-    public static Textures GetTextures(Texture2D icon) => Cache.GetValue(icon, CreateTextures);
+    public static Textures GetTextures(Texture2D icon, Color? tint = null)
+    {
+        var color = tint ?? Colors.White;
+        var variants = Cache.GetValue(icon, _ => []);
+        if (!variants.TryGetValue(color, out var textures))
+        {
+            textures = CreateTextures(icon, color);
+            variants.Add(color, textures);
+        }
+        return textures;
+    }
 
-    private static Textures CreateTextures(Texture2D icon)
+    private static Textures CreateTextures(Texture2D icon, Color tint)
     {
         // Cropping an AtlasTexture's compressed backing image directly produces an empty image.
         var atlas = icon as AtlasTexture;
         using var image = (atlas?.Atlas ?? icon).GetImage();
         if (image is null || image.IsEmpty() || (image.IsCompressed() && image.Decompress() != Error.Ok))
         {
-            return new Textures(icon, icon, icon);
+            return new Textures(icon, icon, icon, icon);
         }
 
         image.Convert(Image.Format.Rgba8);
@@ -31,7 +42,7 @@ internal static class QuickFilterIcon
         var usedRect = sprite.GetUsedRect();
         if (!usedRect.HasArea())
         {
-            return new Textures(icon, icon, icon);
+            return new Textures(icon, icon, icon, icon);
         }
 
         // Normalize the artwork inside the texture instead of scaling its transparent margins.
@@ -46,20 +57,27 @@ internal static class QuickFilterIcon
         var center = new Vector2I((TextureSize - width) / 2, (TextureSize - height) / 2);
         padded.BlitRect(artwork, new Rect2I(0, 0, width, height), center);
         byte[] pixels = padded.GetData();
-        var included = CreateOutlineTexture(pixels, OutlineColor);
-        var excluded = CreateOutlineTexture(pixels, ExcludeOutlineColor);
-        ConvertToGrayscale(pixels);
+        byte[] grayPixels = (byte[])pixels.Clone();
+        TintArtwork(grayPixels, Colors.White);
+        using var grayImage = Image.CreateFromData(TextureSize, TextureSize, false, Image.Format.Rgba8, grayPixels);
+        if (tint != Colors.White)
+        {
+            TintArtwork(pixels, tint);
+        }
         padded.SetData(TextureSize, TextureSize, false, Image.Format.Rgba8, pixels);
-        return new Textures(ImageTexture.CreateFromImage(padded), included, excluded);
+        return new Textures(ImageTexture.CreateFromImage(padded), ImageTexture.CreateFromImage(grayImage),
+            CreateOutlineTexture(pixels, OutlineColor), CreateOutlineTexture(pixels, ExcludeOutlineColor));
     }
 
-    private static void ConvertToGrayscale(byte[] pixels)
+    private static void TintArtwork(byte[] pixels, Color tint)
     {
         for (int index = 0; index < pixels.Length; index += Channels)
         {
             // Weight each color by its perceived brightness and keep the alpha channel intact.
             byte gray = (byte)((2126 * pixels[index] + 7152 * pixels[index + 1] + 722 * pixels[index + 2] + 5000) / 10000);
-            pixels[index] = pixels[index + 1] = pixels[index + 2] = gray;
+            pixels[index] = (byte)Mathf.RoundToInt(gray * tint.R);
+            pixels[index + 1] = (byte)Mathf.RoundToInt(gray * tint.G);
+            pixels[index + 2] = (byte)Mathf.RoundToInt(gray * tint.B);
         }
     }
 
@@ -112,5 +130,5 @@ internal static class QuickFilterIcon
         return pixels;
     }
 
-    internal sealed record Textures(Texture2D Normal, Texture2D Included, Texture2D Excluded);
+    internal sealed record Textures(Texture2D Normal, Texture2D Grayscale, Texture2D Included, Texture2D Excluded);
 }

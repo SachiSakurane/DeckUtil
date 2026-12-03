@@ -17,9 +17,8 @@ namespace DeckUtil;
 
 internal static class DeckQuickFilters
 {
-    internal const int ButtonSize = 48;
+    internal const int ButtonSize = 52;
     private const string EnergyMarker = "⚡";
-    private static readonly Color InactiveIconColor = new(0.65f, 0.65f, 0.65f);
     private static readonly Regex EnergyIcon = CreatePattern(
         @"\[img(?:=[^\]]*)?\][^\r\n\[]*_energy_icon\.png\[/img\]");
     private static readonly Regex StarIcon = CreatePattern(
@@ -29,6 +28,7 @@ internal static class DeckQuickFilters
     private const string EnglishHitCount = @"(?:twice|" + HitCount + @" times)";
     private const string NumberBefore = @"(?:" + Amount + @"[ \t]*)?";
     private const string NumberAfter = @"(?:[ \t]*" + Amount + @")?";
+    private const string CostAmount = @"(?:" + Amount + @"[ \t]*⚡*|⚡+)";
     private const string OrbCount = @"(?:[XＸ][+＋][0-9０-９]+|" + Amount + ")";
     private const string JapaneseStatus = @"火傷|めまい|デブリ|感染|粘液|すす|毒素|虚無|負傷|誘い|決死の逃亡|衰微";
     private const string EnglishStatus = @"burn|dazed|debris|infection|slimed|soot|toxic|void|wound|beckon|frantic escape|wither|status cards?";
@@ -38,14 +38,14 @@ internal static class DeckQuickFilters
     {
         AreaAttack, MultiHit, Block, Draw, Energy, Vulnerable, Weak, Strike, Enchanted, Exhaust, Strength,
         HpLoss, Discard, Shiv, Sly, Poison, Stars, Forge, Transform, Ethereal, Osty, Summon, Doom, Soul,
-        Channel, Status, Melody, Shoot, SadnessJoy, Aim, Upgraded,
+        Channel, Status, Melody, Shoot, SadnessJoy, Aim, Upgraded, CostChange,
     }
 
     internal enum FilterMode { None, Include, Exclude }
 
     private static readonly Id[] DefaultOrder =
     {
-        Id.Upgraded, Id.Enchanted, Id.AreaAttack, Id.MultiHit, Id.Block, Id.Draw, Id.Energy, Id.Vulnerable, Id.Weak, Id.Strike,
+        Id.Upgraded, Id.Enchanted, Id.AreaAttack, Id.MultiHit, Id.Block, Id.Draw, Id.Energy, Id.CostChange, Id.Vulnerable, Id.Weak, Id.Strike,
         Id.Exhaust, Id.Strength, Id.HpLoss, Id.Discard, Id.Shiv, Id.Sly, Id.Poison, Id.Stars,
         Id.Forge, Id.Transform, Id.Ethereal, Id.Osty, Id.Summon, Id.Doom, Id.Soul, Id.Channel, Id.Status,
         Id.Melody, Id.Shoot, Id.SadnessJoy, Id.Aim,
@@ -77,6 +77,16 @@ internal static class DeckQuickFilters
         new(Id.Energy, "エナジー", "Energy", null,
             Capture(NumberBefore + @"(?:⚡+|エナジー)") + @"(?:\s*(?:と[^。！？、を]*?)?)を得(?:る(?!たび|とき|時)|て|、)",
             @"\bgains?\s+(?:(?:an )?additional\s+)?" + Capture(@"⚡+|energy\b")),
+        new(Id.CostChange, "コスト変更", "Cost changes", "images/atlases/power_atlas.sprites/energy_next_turn_power.tres",
+            @"コスト[がはを](?:、[^。！？\r\n、]{0,24}まで)?[ \t]*" + CostAmount +
+                @"[ \t]*(?:(?:に|まで)?(?:減少(?:する)?|増加(?:する)?|減らす|増やす|減る|増える)|に(?:なる|する))"
+            + @"|コスト[がは][ \t]*" + CostAmount + @"(?=[ \t]*(?:[。！？\r\n]|$))"
+            + @"|コストを支払わず(?:に)?プレイ",
+            @"\b(?:reduce|lower|increase|set)\b[^\r\n.!?;]{0,40}?\bcosts?(?:[ \t]+of\b[^\r\n.!?;]{1,48}?)?[ \t]+(?:by|to)[ \t]+" + CostAmount
+            + @"|\bcosts?[ \t]+(?:an[ \t]+(?:additional|extra)[ \t]+" + CostAmount + "|" +
+                CostAmount + @"[ \t]*(?:less|more)\b)"
+            + @"|(?<!\bnot )(?<!\bthat )(?<!\bwhich )\bcosts?[ \t]+0[ \t]*⚡+(?![ \t]+or\b)"
+            + @"|\b(?:free[ \t]+to[ \t]+play|(?:play|played)[ \t]+(?:(?:it|them)[ \t]+)?for[ \t]+free)\b"),
         new(Id.Vulnerable, "弱体", "Vulnerable", null, "弱体" + NumberAfter, NumberBefore + @"\bVulnerable\b"),
         new(Id.Weak, "脱力", "Weak", null, "脱力" + NumberAfter, NumberBefore + @"\bWeak\b"),
         new(Id.Strike, "ストライク", "Strike", null, null, null),
@@ -156,84 +166,107 @@ internal static class DeckQuickFilters
                 Id.Strike => (label, ModelDb.Relic<StrikeDummy>().Icon),
                 _ => (label, GD.Load<Texture2D>("res://" + definition.IconPath)),
             };
-            var textures = QuickFilterIcon.GetTextures(icon);
-            var button = new Button
-            {
-                Name = $"DeckUtil{definition.Id}Filter",
-                Icon = textures.Normal,
-                AccessibilityName = title,
-                Visible = definition.Id is not (Id.Strike or Id.Ethereal or Id.Exhaust),
-                ToggleMode = true,
-                ExpandIcon = true,
-                IconAlignment = HorizontalAlignment.Center,
-                SelfModulate = InactiveIconColor,
-                CustomMinimumSize = new Vector2(ButtonSize, ButtonSize),
-                SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
-            };
-            button.AddThemeConstantOverride("icon_max_width", 42);
-            var transparent = new StyleBoxEmpty();
-            foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled", "focus" })
-            {
-                button.AddThemeStyleboxOverride(state, transparent);
-            }
-            button.AddThemeColorOverride("icon_focus_color", new Color(1.15f, 1.15f, 1.15f));
-            var count = new Label
-            {
-                Name = "CardCount",
-                Text = "0",
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            count.AddThemeFontOverride("font", font);
-            count.AddThemeFontSizeOverride("font_size", 18);
-            count.AddThemeColorOverride("font_color", Colors.White);
-            count.AddThemeColorOverride("font_outline_color", new Color(0.06f, 0.08f, 0.10f));
-            count.AddThemeConstantOverride("outline_size", 5);
-            var exclusionMark = new Control
-            {
-                Name = "ExcludedMark",
-                Visible = false,
-                MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            exclusionMark.Draw += () =>
-            {
-                var center = exclusionMark.Size * 0.5f;
-                var down = new Vector2(12, 12);
-                var up = new Vector2(12, -12);
-                var outline = new Color("401a1a");
-                var color = new Color("ff7771");
-                exclusionMark.DrawLine(center - down, center + down, outline, 6, true);
-                exclusionMark.DrawLine(center - up, center + up, outline, 6, true);
-                exclusionMark.DrawLine(center - down, center + down, color, 3, true);
-                exclusionMark.DrawLine(center - up, center + up, color, 3, true);
-            };
-            exclusionMark.Resized += exclusionMark.QueueRedraw;
-            row.AddChild(button);
-            tooltip.Bind(button, title);
-            button.AddChild(exclusionMark);
-            exclusionMark.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-            button.AddChild(count);
-            count.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-            count.OffsetRight = -3;
-            var entry = new Entry(definition.Id, button, count, exclusionMark, title, textures,
-                japanese ? definition.Japanese : definition.English);
-            button.Toggled += _ => toggleFilter(entry, FilterMode.Include, Input.IsKeyPressed(Key.Shift));
-            button.GuiInput += input =>
-            {
-                if (input is InputEventMouseButton { ButtonIndex: MouseButton.Right } mouse)
-                {
-                    button.AcceptEvent();
-                    if (mouse.Pressed)
-                    {
-                        toggleFilter(entry, FilterMode.Exclude, mouse.ShiftPressed);
-                    }
-                }
-            };
+            var control = AddButton(row, font, tooltip, $"DeckUtil{definition.Id}Filter", title, icon,
+                visible: definition.Id is not (Id.Strike or Id.Ethereal or Id.Exhaust));
+            var entry = new Entry(definition.Id, control, japanese ? definition.Japanese : definition.English);
+            control.Bind((mode, extend) => toggleFilter(entry, mode, extend));
             entries[index] = entry;
         }
         return entries;
+    }
 
+    internal static FilterButton AddButton(HBoxContainer row, Font font, QuickFilterTooltip? tooltip, string name,
+        string title, Texture2D icon, bool visible, string? glyph = null, Color? tint = null)
+    {
+        var textures = QuickFilterIcon.GetTextures(icon, tint);
+        var button = new Button
+        {
+            Name = name,
+            Icon = textures.Normal,
+            AccessibilityName = title,
+            Visible = visible,
+            ToggleMode = true,
+            ExpandIcon = true,
+            IconAlignment = HorizontalAlignment.Center,
+            CustomMinimumSize = new Vector2(ButtonSize, ButtonSize),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+        };
+        button.AddThemeConstantOverride("icon_max_width", 42);
+        var transparent = new StyleBoxEmpty();
+        foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled", "focus" })
+        {
+            button.AddThemeStyleboxOverride(state, transparent);
+        }
+        button.AddThemeColorOverride("icon_focus_color", new Color(1.15f, 1.15f, 1.15f));
+        var count = new Label
+        {
+            Name = "CardCount",
+            Text = "0",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        count.AddThemeFontOverride("font", font);
+        count.AddThemeFontSizeOverride("font_size", 22);
+        count.AddThemeColorOverride("font_color", Colors.White);
+        count.AddThemeColorOverride("font_outline_color", new Color("050609"));
+        count.AddThemeColorOverride("font_shadow_color", new Color(0, 0, 0, 0.33f));
+        count.AddThemeConstantOverride("outline_size", 6);
+        count.AddThemeConstantOverride("shadow_outline_size", 6);
+        count.AddThemeConstantOverride("shadow_offset_x", 1);
+        count.AddThemeConstantOverride("shadow_offset_y", 2);
+        var exclusionMark = new Control
+        {
+            Name = "ExcludedMark",
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        exclusionMark.Draw += () =>
+        {
+            var center = exclusionMark.Size * 0.5f;
+            var down = new Vector2(12, 12);
+            var up = new Vector2(12, -12);
+            var outline = new Color("401a1a");
+            var color = new Color("ff7771");
+            exclusionMark.DrawLine(center - down, center + down, outline, 6, true);
+            exclusionMark.DrawLine(center - up, center + up, outline, 6, true);
+            exclusionMark.DrawLine(center - down, center + down, color, 3, true);
+            exclusionMark.DrawLine(center - up, center + up, color, 3, true);
+        };
+        exclusionMark.Resized += exclusionMark.QueueRedraw;
+        row.AddChild(button);
+        if (tooltip is null)
+        {
+            button.TooltipText = title;
+        }
+        else
+        {
+            tooltip.Bind(button, title);
+        }
+        if (glyph is not null)
+        {
+            var value = new Label
+            {
+                Text = glyph,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            value.AddThemeFontOverride("font", font);
+            value.AddThemeFontSizeOverride("font_size", 24);
+            value.AddThemeColorOverride("font_color", Colors.White);
+            value.AddThemeColorOverride("font_outline_color", new Color(0.06f, 0.08f, 0.10f));
+            value.AddThemeConstantOverride("outline_size", 5);
+            button.AddChild(value);
+            value.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        }
+        button.AddChild(exclusionMark);
+        exclusionMark.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        button.AddChild(count);
+        count.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        count.OffsetRight = -2;
+        count.OffsetBottom = 2;
+        return new FilterButton(button, count, exclusionMark, title, textures);
     }
 
     public static string GetEffectText(string description)
@@ -275,14 +308,15 @@ internal static class DeckQuickFilters
         void SetMode(FilterMode mode);
     }
 
-    internal sealed class Entry(Id id, Button button, Label count, Control exclusionMark, string title, QuickFilterIcon.Textures textures,
-        Regex? pattern) : Selection
+    internal sealed class Entry(Id id, FilterButton control, Regex? pattern) : Selection
     {
-        public Button Button { get; } = button;
-        public string Title { get; } = title;
+        public Button Button => control.Button;
+        public string Title => control.Title;
         public Id Kind { get; } = id;
         public Regex? Pattern { get; } = pattern;
-        public FilterMode Mode { get; private set; }
+        public FilterMode Mode => control.Mode;
+
+        public void SetMode(FilterMode mode) => control.SetMode(mode);
 
         public bool CanSelect(bool strikeAvailable, bool etherealAvailable, bool exhaustAvailable) => Kind switch
         {
@@ -311,20 +345,6 @@ internal static class DeckQuickFilters
             _ => Pattern!.IsMatch(description),
         };
 
-        public void SetMode(FilterMode mode)
-        {
-            Mode = mode;
-            Button.SetPressedNoSignal(mode == FilterMode.Include);
-            exclusionMark.Visible = mode == FilterMode.Exclude;
-            Button.SelfModulate = mode == FilterMode.None ? InactiveIconColor : Colors.White;
-            Button.Icon = mode switch
-            {
-                FilterMode.Include => textures.Included,
-                FilterMode.Exclude => textures.Excluded,
-                _ => textures.Normal,
-            };
-        }
-
         public void UpdateDisplay(bool available, int deckCount, int searchCount)
         {
             bool visible = deckCount > 0 && available;
@@ -332,6 +352,54 @@ internal static class DeckQuickFilters
             {
                 SetMode(FilterMode.None);
             }
+            control.UpdateDisplay(visible, searchCount);
+        }
+
+        public void UpdateIcon(bool filtering) => control.UpdateIcon(filtering);
+    }
+
+    internal sealed class FilterButton(Button button, Label count, Control exclusionMark, string title, QuickFilterIcon.Textures textures)
+    {
+        public Button Button { get; } = button;
+        public string Title { get; } = title;
+        public FilterMode Mode { get; private set; }
+
+        public void Bind(Action<FilterMode, bool> toggleFilter)
+        {
+            Button.Toggled += _ => toggleFilter(FilterMode.Include, Input.IsKeyPressed(Key.Shift));
+            Button.GuiInput += input =>
+            {
+                if (input is InputEventMouseButton { ButtonIndex: MouseButton.Right } mouse)
+                {
+                    Button.AcceptEvent();
+                    if (mouse.Pressed)
+                    {
+                        toggleFilter(FilterMode.Exclude, mouse.ShiftPressed);
+                    }
+                }
+            };
+        }
+
+        public void SetMode(FilterMode mode)
+        {
+            Mode = mode;
+            Button.SetPressedNoSignal(mode == FilterMode.Include);
+            exclusionMark.Visible = mode == FilterMode.Exclude;
+        }
+
+        public void UpdateIcon(bool filtering)
+        {
+            Button.Icon = Mode switch
+            {
+                FilterMode.Include => textures.Included,
+                FilterMode.Exclude => textures.Excluded,
+                _ when filtering => textures.Grayscale,
+                _ => textures.Normal,
+            };
+        }
+
+        public void UpdateDisplay(bool visible, int searchCount)
+        {
             Button.Visible = visible;
             count.Text = searchCount.ToString(CultureInfo.InvariantCulture);
             Button.AccessibilityName = Mode == FilterMode.Exclude

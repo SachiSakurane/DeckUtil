@@ -54,6 +54,14 @@ internal static class DeckSortGroups
         {
             return;
         }
+        if (__0.Count == 0)
+        {
+            if (Views.TryGetValue(__instance, out var previousView))
+            {
+                previousView.Begin(GroupKind.None, DeckSearch.SearchHeading.Empty, [], []);
+            }
+            return;
+        }
 
         var order = __2[0];
         var kind = order switch

@@ -24,8 +24,6 @@ internal static class DeckSearchHighlights
         AccessTools.FieldRefAccess<NCard, MegaLabel>("_titleLabel");
     private static readonly AccessTools.FieldRef<NCard, MegaRichTextLabel> GetDescriptionLabel =
         AccessTools.FieldRefAccess<NCard, MegaRichTextLabel>("_descriptionLabel");
-    private static readonly AccessTools.FieldRef<NGridCardHolder, CardModel?> GetBaseCard =
-        AccessTools.FieldRefAccess<NGridCardHolder, CardModel?>("_baseCard");
 
     [HarmonyPostfix, HarmonyPatch(typeof(NCardGrid), "InitGrid", new Type[] { })]
     private static void HighlightGrid(NCardGrid __instance, List<List<NGridCardHolder>> ____cardRows)
@@ -77,7 +75,7 @@ internal static class DeckSearchHighlights
             return;
         }
 
-        var (query, filters, keywords) = DeckSearch.GetAppliedHighlights(deck, model, GetBaseCard(holder));
+        var (query, filters, keywords) = DeckSearch.GetAppliedHighlights(deck, model, DeckSearch.GetBaseCard(holder));
         string language = LocManager.Instance.Language;
         bool japanese = language == "jpn";
         var name = ____titleLabel.Text;
