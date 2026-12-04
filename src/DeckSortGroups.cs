@@ -38,7 +38,7 @@ internal static class DeckSortGroups
         AccessTools.PropertyGetter(typeof(NCardGrid), "ScrollLimitTop").CreateDelegate<Func<NCardGrid, float>>();
     private static readonly Func<NCardGrid, float> GetScrollLimitBottom =
         AccessTools.PropertyGetter(typeof(NCardGrid), "ScrollLimitBottom").CreateDelegate<Func<NCardGrid, float>>();
-    internal static readonly Func<NCardGrid, Dictionary<SortingOrders, Func<CardModel, CardModel, int>>> GetComparers =
+    private static readonly Func<NCardGrid, Dictionary<SortingOrders, Func<CardModel, CardModel, int>>> GetComparers =
         AccessTools.PropertyGetter(typeof(NCardGrid), "SortingAlgorithms")
             .CreateDelegate<Func<NCardGrid, Dictionary<SortingOrders, Func<CardModel, CardModel, int>>>>();
     private static readonly Action<NCardGrid, List<NGridCardHolder>, int> AssignCardsToRow =
@@ -54,7 +54,6 @@ internal static class DeckSortGroups
         {
             return;
         }
-        DeckListView.RefreshScreen(screen);
         if (__0.Count == 0)
         {
             if (Views.TryGetValue(__instance, out var previousView))
@@ -144,47 +143,6 @@ internal static class DeckSortGroups
         cards.Select((card, index) => (Card: card, Key: keys[index]))
             .Where(item => view is null || !view.IsCollapsed(GroupKind.Act, item.Key))
             .OrderBy(item => item.Key).Select(item => item.Card).ToArray();
-
-    internal static IReadOnlyList<CardModel> SortList(IReadOnlyList<CardModel> cards, IReadOnlyList<SortingOrders> priority,
-        IReadOnlyDictionary<SortingOrders, Func<CardModel, CardModel, int>> comparers)
-    {
-        var order = priority[0];
-        if (order is SortingOrders.Ascending or SortingOrders.Descending)
-        {
-            var byFloor = cards.OrderBy(GetAcquisitionFloor).ToArray();
-            var byAct = OrderAcquisitionCards(byFloor, GetAcquisitionActs(byFloor));
-            if (order == SortingOrders.Descending)
-            {
-                Array.Reverse(byAct);
-            }
-            return byAct;
-        }
-
-        var positions = new Dictionary<CardModel, int>(ReferenceEqualityComparer.Instance);
-        for (int index = 0; index < cards.Count; index++)
-        {
-            positions.TryAdd(cards[index], index);
-        }
-        return cards.OrderBy(card => card, Comparer<CardModel>.Create((first, second) =>
-        {
-            foreach (var item in priority)
-            {
-                int result = item switch
-                {
-                    SortingOrders.Ascending => positions[first].CompareTo(positions[second]),
-                    SortingOrders.Descending => positions[second].CompareTo(positions[first]),
-                    SortingOrders.CostAscending when order == item => CompareCosts(first, second),
-                    SortingOrders.CostDescending when order == item => CompareCosts(second, first),
-                    _ => comparers[item](first, second),
-                };
-                if (result != 0)
-                {
-                    return result;
-                }
-            }
-            return first.Id.CompareTo(second.Id);
-        })).ToArray();
-    }
 
     [HarmonyFinalizer, HarmonyPatch(nameof(NCardGrid.SetCards))]
     private static void RestoreCostComparers(Action? __state) => __state?.Invoke();

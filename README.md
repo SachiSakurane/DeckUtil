@@ -1,122 +1,40 @@
 # DeckUtil
 
-Slay the Spire 2 用の Mod です。ラン中のデッキ画面では、ドロップダウンでソート項目を選び、隣の矢印ボタンかマウスホイールのクリックで昇順と降順を切り替えられます。取得順ではスターターと取得したステージごとに、カードタイプ順とコスト順ではそれぞれの項目ごとに、件数付きの見出しを表示します。「−」「+」が付いた見出しをクリックすると、そのグループのカードを折りたたんだり開いたりできます。
+DeckUtil adds search, filters, sorting, and an at-a-glance deck summary to the in-run deck screen in Slay the Spire 2.
 
-ヘッダー枠のすぐ右にある歯車ボタンの「リストを別ウィンドウに表示」で、`DeckUtil - Deck List` の表示を切り替えられます。初期設定はオフです。設定はゲームを再起動しても保持され、オンの場合はランの開始・終了をまたいで同じウィンドウが開いたままになります。ラン外ではリストは空です。別ウィンドウの閉じるボタンでもオフにできます。
+- Search card names and effects, with highlighted matches and Japanese reading support.
+- Combine filters for effects, card types, and costs, with live result counts.
+- Sort and group cards, or hold Tab to see the deck's cost distribution and card types.
 
-各カードは左からカードタイプのアイコン、コスト、スターコスト（該当する場合）、エンチャントアイコン（該当する場合）、カード名、イラストの順に1行で表示されます。行の背景にはカードの所属クラスの色を使います。
+The same DeckUtil DLL supports the Steam default branch (`v0.111.1`) and `public-beta` (`v0.114.0`). The UI follows the game's language, including Arabic on `public-beta`.
 
-同じカードが複数ある場合は1行にまとめ、`4xストライク` のようにカード名の先頭に枚数を表示します。強化段階やエンチャントなど、カードの状態が異なる場合は別の行に表示します。
+## Install
 
-別ウィンドウは横幅が固定で、高さを調整できます。閉じたときの位置と高さは次に開くときに復元されます。ラン中はデッキの変更を反映します。デッキ画面を開いている間は検索・フィルターと強化プレビューが反映されます。デッキ画面を閉じると、最後のソート順でデッキ全体を表示します。macOS版OBSでは「macOS画面キャプチャ」の「ウィンドウキャプチャ」で `DeckUtil - Deck List` を選べます。
+For a manual install, put `DeckUtil.dll` and `DeckUtil.json` together in a `DeckUtil` subfolder under the game's mods directory.
 
-デッキ画面の「セパレーターを表示」で区切り見出しを切り替えられます。見出しをオフにすると、折りたたんでいたカードも一覧に表示されます。設定はランをまたいで保存されます。
+| Platform | Mods directory relative to the Steam game folder |
+| --- | --- |
+| Windows and Linux (including Steam Deck) | `mods/` |
+| macOS | `SlayTheSpire2.app/Contents/MacOS/mods/` |
 
-ソートとセクションの開閉はランごとに保存されます。デッキ画面を開き直したり、保存したランを再開したりすると復元されます。
+Start the game and enable mod loading. Check that DeckUtil appears in the mod list and that the game log contains `[DeckUtil] Initialized.`
 
-デッキサマリーは、初期設定では Tab を押している間に表示されます。歯車メニューの「デッキサマリーのキー」で別のキーを割り当てられます。「デッキサマリーの表示をトグルにする」をオンにすると、キーを押すたびに表示と非表示が切り替わります。両方の設定はゲームを再起動しても保持されます。
+## Build and package
 
-ソートの右にクイックフィルターのアイコンがあります。アイコン列は横にスクロールでき、デッキ内に該当カードがない効果のアイコンは非表示になります。左クリックすると金色の縁取りが付き、その効果を持つカードを表示します。別の効果を左クリックすると絞り込み先が切り替わります。各アイコンの右下には、現在の検索結果にその条件を追加したときの枚数を表示します。適用済みのアイコンには現在の結果枚数を表示します。
-
-コスト変更のアイコンでは、ロケットパンチのように自分や他のカードのコストを変える効果や、コストを支払わずにプレイできる効果を絞り込めます。
-
-コストとカードタイプは、余白をドラッグして移動できるツールボックスで絞り込めます。移動先はドラッグを離したときに保存され、ゲームを再起動しても復元されます。上段にはコスト 0〜3 を表示し、デッキにある場合は 4 と X を追加します。下段にはカードタイプを表示します。コストにはクラス固有のエナジーアイコンを使い、数値はアップグレード表示に連動します。右クリックメニューの同じ条件と選択状態を共有します。
-
-アイコンを右クリックすると×が付き、その効果を持つカードを結果から除外します。絞り込みと除外は通常それぞれ1つずつ選べます。Shiftを押しながら左クリック・右クリックすると複数の効果を選べます。「×」が付いた結果見出しのクリック、または検索欄の外でのBackspaceで、フィルターの選択をまとめて解除できます。Esc では検索欄の語句とフィルターをまとめて解除できます。
-カードやフィルター操作欄の外を右クリックしても、アイコンの選択をまとめて解除できます。歯車メニューの「欄外の右クリックでフィルター解除」で切り替えられます。初期値はオンで、設定はランをまたいで保存されます。
-
-検索やフィルターを適用している間は、一覧の先頭に条件と結果枚数を表示します。複数のフィルターを選んだ場合は、すべての条件を満たすカードだけを表示し、見出しでは条件を `&` で区切ります。ソート順は適用したまま、取得Act・カードタイプ・コストごとの見出しを省略します。
-
-エンチャント済みと強化済みは、実際にエンチャントやアップグレードが適用されたカードを対象にします。状態異常は、めまい・火傷などを生成するカードや、状態異常の作成やドローに反応するカードを対象にします。チョ・ワー・キと旋律、悲しみと喜びは、それぞれ1つのアイコンにまとめています。
-
-エセリアルのアイコンは、ネクロバインダーのデッキにアセンダーの災厄以外のエセリアルカードがあるときに表示されます。
-
-廃棄のアイコンは、デッキにアイアンクラッドのカードがあるか、レリックの冥銭を所持しているときに表示対象になります。
-
-ストライクがデッキにあり、ストライク・ダミー系のレリックを所持しているかパーフェクトストライクがデッキにあるとき、ストライク・ダミーのアイコンが表示されます。押すとゲーム内でストライクとして扱われるカードを絞り込めます。
-
-ヘッダー右側の検索窓は、カード名と表示中の効果本文を部分一致で検索し、一致箇所を強調します。デッキ画面で Enter を押すと検索窓に移動できます。日本語では読み仮名にも対応し、「冒涜」は `ぼうとく`、本文の「毒」は `どく` でも検索できます。本文の数値はアップグレード表示の切り替えに連動します。
-
-入力がカード名や効果名に一致すると、検索窓の隣に「検索候補」が表示されます。カード候補はカード ID で、効果候補はクイックフィルターと同じ条件で絞り込みます。たとえば「毒」や「どく」から効果を選ぶと、同じデッキと強化表示で英語の `Poison` と同じ結果になります。候補を選ばずに入力した場合は、表示中の言語で部分一致検索を行います。
-
-カードを右クリックすると、コスト、カードタイプ、強化状態、カード名や効果本文の語句が検索候補に表示されます。たとえば「フォーカスストライク」からは「ストライクで検索」「集中力で検索」を選べます。候補はアイコンと同じ操作で、左クリックで絞り込み、右クリックで除外、Shift を押しながらクリックすると複数選択できます。カード詳細は左クリックで開けます。
-
-## ビルド
-
-.NET 9 SDK と、Steam 版 Slay the Spire 2 のインストールが必要です。ゲームに同梱される `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` を参照して、Windows・macOS・Linux 共通の DLL をビルドします。
-
-Steam の通常版 `v0.111.1` と `public-beta` の `v0.114.0` には、同じ DeckUtil DLL を使えます。フールの効果フィルターは、ゲームにフールの効果がある場合に表示します。
+Install the .NET 9 SDK and the Steam version of Slay the Spire 2. The build uses game assemblies from the local installation and produces a DLL for Windows, macOS, and Linux.
 
 ```sh
 dotnet build -c Release
 ```
 
-Steam の標準ライブラリを自動で探します。別のライブラリを使う場合は、Steam の「インストール済みファイル」→「参照」で開くゲームフォルダーを指定します。
+The build looks for the standard Steam library. For a custom library, pass `"-p:Sts2GameDir=/path/to/Slay the Spire 2"`. Use `Sts2DataDir` to point directly to the directory containing `sts2.dll`.
 
-```sh
-dotnet build -c Release "-p:Sts2GameDir=/path/to/Slay the Spire 2"
-```
+With the game closed, run `dotnet build -c Release -t:InstallMod` to copy the mod into the local game installation. To override the destination, set `Sts2ModsDir` to the parent mods directory.
 
-`sts2.dll` のあるフォルダーを直接指定する場合は `Sts2DataDir` を使います。ビルド出力の `bin/Release/net9.0/` にある `DeckUtil.dll` と `DeckUtil.json` がインストールに必要なファイルです。
+Run `dotnet build -c Release -t:PackMod` to create `bin/Release/net9.0/DeckUtil.zip` with the DLL, manifest, and license. Release builds disable debug symbols so the distributed DLL does not contain a build-machine PDB path.
 
-## インストールと確認
+See [src/AGENTS.md](src/AGENTS.md) for feature behavior, localization maintenance, and compatibility checks.
 
-ゲームを終了してから次のコマンドを実行すると、ビルドした DLL とマニフェストがゲームの `mods/DeckUtil/` にコピーされます。通常のビルドではゲームフォルダーへのコピーは発生しません。
+## License
 
-```sh
-dotnet build -c Release -t:InstallMod
-```
-
-| OS | ゲームフォルダーから見た `mods` の場所 |
-| --- | --- |
-| Windows / Linux（Steam Deck 含む） | `mods` |
-| macOS | `SlayTheSpire2.app/Contents/MacOS/mods` |
-
-コピー先を直接指定する場合は `Sts2ModsDir` を使います。値には `DeckUtil` サブフォルダーを付けず、親の `mods` フォルダーを指定します。Steam の標準ライブラリ以外を使う場合は、ビルド時と同じ `Sts2GameDir` または `Sts2DataDir` も渡してください。
-
-ゲームを起動して Mod の読み込みを有効にし、Mod 一覧に `DeckUtil` が表示されることと、ゲームログに `[DeckUtil] Initialized.` が記録されることを確認します。
-
-[Mega Crit の Mod 対応案内](https://megacrit.com/news/2026-6-19-neowsletter-issue-23/)
-
-## 配布用 ZIP
-
-```sh
-dotnet build -c Release -t:PackMod
-```
-
-`bin/Release/net9.0/DeckUtil.zip` に `DeckUtil.dll`、`DeckUtil.json`、`LICENSE` が入ります。Release ビルドはデバッグ情報の生成を無効にし、DLL にビルド環境の PDB パスが記録されるのを防ぎます。
-
-## Mod の表示言語を追加
-
-DeckUtil は、Steam 通常版 `v0.111.1` の全16言語と、アラビア語を含む `public-beta` の `v0.114.0` の全17言語で表示できます。対応言語は日本語、英語、韓国語、簡体字中国語、繁体字中国語、ドイツ語、スペイン語（スペイン・中南米）、フランス語、インドネシア語、イタリア語、ポーランド語、ブラジルポルトガル語、ロシア語、タイ語、トルコ語、アラビア語です。
-
-`assets/localization/eng.json` をコピーし、ゲームの言語コードをファイル名に使って値を翻訳します。キーと `{0}` などの引数はそのまま使い、引数の位置は訳文の語順に合わせて動かせます。翻訳ファイルは DLL に内蔵され、ファイルまたはキーがない場合は英語で表示します。
-
-`search.alias.<効果ID>` は、効果名に加えて検索候補に出す語を指定する任意のキーです。日本語では `search.alias.Poison` に「どく」を指定しています。
-
-`search.terms` には右クリックメニューで拾う語を `|` 区切りで指定します。`search.highlight.<効果ID>` には、効果で絞り込んだ際に表示中の本文を強調するための正規表現を指定できます。毒、ドロー、コスト変更には各言語の本文に合わせた表現を用意しています。
-
-## ゲーム更新時の検索確認
-
-`v0.111.1` と `v0.114.0` で、ゲームに収録された9枚の本文を、判定に必要な数値とアイコンで展開して確認しました。各バージョンの全対応言語で、毒・ドロー・コスト変更の効果候補を使うと同じカード ID が返りました。表は入力例です。表にあるカードに加え、どの条件にも一致しない `DANSE_MACABRE` と `STRIKE_SILENT` を比較に含めています。
-
-| 日本語 | 英語 | 韓国語 | 一致したカード ID |
-| --- | --- | --- | --- |
-| 毒、どく | Poison | 중독、독 | `BOUNCING_FLASK`, `DEADLY_POISON` |
-| ドロー、引く | draw cards | 카드 뽑기、드로우 | `ROCKET_PUNCH`, `SCRAPE`, `SWEEPING_BEAM` |
-| コスト変更 | Cost changes | 비용 변경 | `BORROWED_TIME`, `CHRYSALIS`, `ROCKET_PUNCH` |
-
-ゲーム更新後は、同じデッキ・強化表示で各言語の効果候補を選び、結果の件数とカード ID を比較します。次に前のバージョンの結果と照合し、差が出たカードのタグ・キーワード・英語本文を確認します。
-
-## 日本語の読み仮名を更新
-
-読み仮名は DLL に内蔵されています。カード名や効果本文に変更があった場合は、SudachiPy と SudachiDict-core を使って手元のゲームから辞書を再生成できます。誤読は、生成スクリプトの `READING_OVERRIDES`（カード名）または `TEXT_READING_OVERRIDES`（効果本文）で補正できます。
-
-```sh
-python3 -m pip install SudachiPy==0.7.0 SudachiDict-core==20261015
-python3 build/generate_japanese_readings.py "/path/to/Slay the Spire 2.pck"
-```
-
-## ライセンス
-
-DeckUtil は Boost Software License 1.0（`BSL-1.0`）で公開します。[LICENSE](LICENSE)
+[Boost Software License 1.0 (BSL-1.0)](LICENSE).

@@ -13,40 +13,20 @@ internal static class DeckSettings
     private const string ToolboxPositionKey = "property_filter_toolbox_position";
     private const string SummaryShortcutKey = "deck_summary_key";
     private const string SummaryToggleKey = "deck_summary_toggle";
-    private const string ListWindowKey = "show_list_window";
-    private const string ListWindowBoundsKey = "list_window_bounds";
     private const int SortSeparatorsIndex = 0;
     private const int RightClickClearsFiltersIndex = 1;
     private const int SummaryShortcutIndex = 2;
     private const int SummaryToggleIndex = 3;
-    private const int ListViewIndex = 4;
 
     private static bool? _showSortSeparators;
     private static bool? _rightClickClearsFilters;
     private static Key? _summaryShortcut;
     private static bool? _summaryToggle;
-    private static bool? _showListWindow;
 
     internal static bool ShowSortSeparators => _showSortSeparators ??= LoadBool(SortSeparatorsKey);
     internal static bool RightClickClearsFilters => _rightClickClearsFilters ??= LoadBool(RightClickClearsFiltersKey);
     internal static Key SummaryShortcut => _summaryShortcut ??= LoadSummaryShortcut();
     internal static bool SummaryToggle => _summaryToggle ??= LoadBool(SummaryToggleKey, fallback: false);
-    internal static bool ShowListWindow => _showListWindow ??= LoadBool(ListWindowKey, fallback: false);
-
-    internal static void SetShowListWindow(bool enabled)
-    {
-        _showListWindow = enabled;
-        SaveValue(ListWindowKey, enabled);
-    }
-
-    internal static Rect2I? LoadListWindowBounds()
-    {
-        var value = LoadValue(ListWindowBoundsKey, default);
-        var bounds = value.VariantType == Variant.Type.Rect2I ? value.AsRect2I() : default;
-        return bounds.HasArea() ? bounds : null;
-    }
-
-    internal static void SaveListWindowBounds(Rect2I bounds) => SaveValue(ListWindowBoundsKey, bounds);
 
     internal static Vector2 LoadToolboxPosition(Vector2 fallback)
     {
@@ -57,7 +37,7 @@ internal static class DeckSettings
 
     internal static void SaveToolboxPosition(Vector2 position) => SaveValue(ToolboxPositionKey, position);
 
-    internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize, System.Action openList)
+    internal static MenuButton Attach(NDeckViewScreen screen, Control header, Font font, int fontSize)
     {
         string settingsLabel = DeckText.Get("settings.title");
         var button = new MenuButton
@@ -82,7 +62,6 @@ internal static class DeckSettings
         string shortcutLabel = DeckText.Get("settings.summaryKey");
         menu.AddItem(ShortcutMenuText());
         menu.AddCheckItem(DeckText.Get("settings.summaryToggle"));
-        menu.AddCheckItem(DeckText.Get("settings.showList"));
         var keyDialog = CreateSummaryKeyDialog(button, font, fontSize, shortcutLabel, key =>
         {
             _summaryShortcut = key;
@@ -97,7 +76,6 @@ internal static class DeckSettings
             menu.SetItemChecked(RightClickClearsFiltersIndex, RightClickClearsFilters);
             menu.SetItemText(SummaryShortcutIndex, ShortcutMenuText());
             menu.SetItemChecked(SummaryToggleIndex, SummaryToggle);
-            menu.SetItemChecked(ListViewIndex, ShowListWindow);
         };
         menu.IndexPressed += index =>
         {
@@ -128,21 +106,6 @@ internal static class DeckSettings
                 menu.SetItemChecked(SummaryToggleIndex, enabled);
                 SaveValue(SummaryToggleKey, enabled);
                 DeckCompositionShortcut.Close();
-            }
-            else if (index == ListViewIndex)
-            {
-                bool enabled = !ShowListWindow;
-                SetShowListWindow(enabled);
-                menu.SetItemChecked(ListViewIndex, enabled);
-                if (enabled)
-                {
-                    menu.Hide();
-                    openList();
-                }
-                else
-                {
-                    DeckListView.Hide();
-                }
             }
         };
         button.VisibilityChanged += () =>

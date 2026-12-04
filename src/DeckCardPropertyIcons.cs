@@ -107,7 +107,7 @@ internal sealed class DeckCardPropertyIcons
         return button;
     }
 
-    internal static (string Path, Color Tint) GetTypeIconStyle(CardType type) => type switch
+    private static (string Path, Color Tint) GetTypeIconStyle(CardType type) => type switch
     {
         CardType.Attack => (IconFolder + "type_sort_attack.png", new Color("ff8178")),
         CardType.Skill => (IconFolder + "type_sort_skill.png", new Color("71d8a3")),
