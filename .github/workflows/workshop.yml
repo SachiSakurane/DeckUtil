@@ -39,11 +39,11 @@ jobs:
     environment: steam-workshop
     env:
       RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      PACKAGE_DIR: ${{ runner.temp }}/deckutil-workshop
     steps:
       - name: Verify and stage the published ZIP
         shell: bash
         env:
+          PACKAGE_DIR: ${{ runner.temp }}/deckutil-workshop
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -123,6 +123,7 @@ jobs:
         if: github.event_name == 'release' || inputs.upload
         shell: bash
         env:
+          PACKAGE_DIR: ${{ runner.temp }}/deckutil-workshop
           STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
           STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
         run: |
