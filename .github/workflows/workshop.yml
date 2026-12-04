@@ -1,0 +1,151 @@
+name: Deploy DeckUtil to Steam Workshop
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      upload:
+        required: true
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published GitHub release tag (for example, v0.1.0)
+        required: true
+        type: string
+      upload:
+        description: Submit the verified package to Steam Workshop
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  workshop:
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease) ||
+      (github.event_name != 'release' &&
+       github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: deckutil-workshop-3850541499
+      cancel-in-progress: false
+    environment: steam-workshop
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      PACKAGE_DIR: ${{ runner.temp }}/deckutil-workshop
+    steps:
+      - name: Verify and stage the published ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'The Workshop requires a stable release tag such as v0.1.0.' >&2
+            exit 1
+          fi
+          mkdir "$PACKAGE_DIR"
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$PACKAGE_DIR/release.json"
+          gh release download "$RELEASE_TAG" --pattern DeckUtil.zip --dir "$PACKAGE_DIR"
+          gh api "repos/$GH_REPO/contents/DeckUtil.json" -X GET \
+            -f "ref=refs/tags/$RELEASE_TAG" -H 'Accept: application/vnd.github.raw+json' \
+            > "$PACKAGE_DIR/DeckUtil.json"
+          gh api "repos/$GH_REPO/contents/LICENSE" -X GET \
+            -f "ref=refs/tags/$RELEASE_TAG" -H 'Accept: application/vnd.github.raw+json' \
+            > "$PACKAGE_DIR/LICENSE"
+
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          tag = os.environ["RELEASE_TAG"]
+          stage = Path(os.environ["PACKAGE_DIR"])
+          release = json.loads((stage / "release.json").read_bytes())
+          if release["tag_name"] != tag or release["draft"] or release["prerelease"] or not release["published_at"]:
+              raise SystemExit("The GitHub Release must be published and stable.")
+          files = [asset for asset in release["assets"] if asset["name"] == "DeckUtil.zip" and asset["state"] == "uploaded"]
+          archive = stage / "DeckUtil.zip"
+          digest = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+          if len(files) != 1 or files[0].get("digest") != digest or files[0]["size"] != archive.stat().st_size:
+              raise SystemExit("The ZIP does not match the GitHub Release asset.")
+
+          expected = ["DeckUtil.dll", "DeckUtil.json", "LICENSE"]
+          content = stage / "content"
+          with ZipFile(archive) as package:
+              if sorted(package.namelist()) != expected or not package.getinfo("DeckUtil.dll").file_size:
+                  raise SystemExit("Unexpected ZIP contents.")
+              manifest = json.loads(package.read("DeckUtil.json"))
+              if manifest.get("id") != "DeckUtil" or manifest.get("version") != tag[1:]:
+                  raise SystemExit("The manifest does not match the release tag.")
+              if manifest != json.loads((stage / "DeckUtil.json").read_bytes()):
+                  raise SystemExit("The manifest does not match the tagged source.")
+              if package.read("LICENSE").splitlines() != (stage / "LICENSE").read_bytes().splitlines():
+                  raise SystemExit("The license does not match the tagged source.")
+              content.mkdir()
+              for name in expected:
+                  (content / name).write_bytes(package.read(name))
+          print(f"Verified {tag}: {digest}")
+          PY
+
+          cat > "$PACKAGE_DIR/workshop.vdf" <<EOF
+          "workshopitem"
+          {
+            "appid" "2868840"
+            "publishedfileid" "3850541499"
+            "contentfolder" "$PACKAGE_DIR/content"
+            "changenote" "DeckUtil $RELEASE_TAG."
+          }
+          EOF
+
+      - name: Install Valve SteamCMD
+        if: github.event_name == 'release' || inputs.upload
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y lib32gcc-s1 lib32stdc++6
+          mkdir "$RUNNER_TEMP/steamcmd"
+          curl --fail --silent --show-error --retry 3 --location \
+            https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz \
+            --output "$RUNNER_TEMP/steamcmd.tar.gz"
+          tar -xzf "$RUNNER_TEMP/steamcmd.tar.gz" -C "$RUNNER_TEMP/steamcmd"
+
+      - name: Update Steam Workshop item 3850541499
+        if: github.event_name == 'release' || inputs.upload
+        shell: bash
+        env:
+          STEAM_USERNAME: ${{ secrets.STEAM_USERNAME }}
+          STEAM_CONFIG_VDF: ${{ secrets.STEAM_CONFIG_VDF }}
+        run: |
+          if [[ -z "$STEAM_USERNAME" || -z "$STEAM_CONFIG_VDF" ]]; then
+            echo "::error::Set STEAM_USERNAME and STEAM_CONFIG_VDF in the steam-workshop environment."
+            exit 1
+          fi
+          umask 077
+          cd "$RUNNER_TEMP/steamcmd"
+          mkdir -p config
+          output=$(mktemp)
+          trap 'rm -f config/config.vdf "$output"' EXIT
+          printf '%s\n' "$STEAM_CONFIG_VDF" > config/config.vdf
+          unset STEAM_CONFIG_VDF
+          if timeout 8m ./steamcmd.sh +@ShutdownOnFailedCommand 1 +@NoPromptForPassword 1 \
+              +login "$STEAM_USERNAME" +workshop_build_item "$PACKAGE_DIR/workshop.vdf" +quit \
+              </dev/null >"$output" 2>&1 &&
+              grep -Eiq 'Success\.[[:space:]]*Published[[:space:]]*File[[:space:]]*Id:[[:space:]]*3850541499([^0-9]|$)' "$output"; then
+            echo "Steam accepted $RELEASE_TAG for Workshop item 3850541499."
+          elif grep -Eiq 'steam guard|two.factor|account logon denied|login failure|invalid password|not logged in' "$output"; then
+            echo "::error::Steam login failed. Refresh the SteamCMD session in STEAM_CONFIG_VDF."
+            exit 1
+          else
+            echo "::error::SteamCMD did not confirm Workshop item 3850541499."
+            exit 1
+          fi

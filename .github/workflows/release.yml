@@ -80,3 +80,14 @@ jobs:
       - name: Publish the validated draft
         if: inputs.publish
         run: gh release edit "$RELEASE_TAG" --verify-tag --draft=false
+
+  # Releases published with GITHUB_TOKEN do not trigger a second workflow.
+  workshop:
+    if: inputs.publish
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/workshop.yml
+    with:
+      tag: ${{ inputs.tag }}
+      upload: true
