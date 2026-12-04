@@ -1,0 +1,82 @@
+name: Publish DeckUtil release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example, v0.1.0)
+        required: true
+        type: string
+      publish:
+        description: Publish the draft after validation
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deckutil-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - name: Download and verify the draft release package
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Expected a release tag such as v0.1.0.' >&2
+            exit 1
+          fi
+
+          gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --silent
+          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != true ]]; then
+            echo 'The tag must have a draft GitHub release.' >&2
+            exit 1
+          fi
+
+          gh release download "$RELEASE_TAG" --pattern DeckUtil.zip
+          for file in DeckUtil.json LICENSE; do
+            gh api "repos/$GH_REPO/contents/$file" -X GET -f "ref=$RELEASE_TAG" \
+              -H 'Accept: application/vnd.github.raw+json' > "$file"
+          done
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          version = os.environ["RELEASE_TAG"].removeprefix("v")
+          expected_files = ["DeckUtil.dll", "DeckUtil.json", "LICENSE"]
+
+          with ZipFile("DeckUtil.zip") as package:
+              if sorted(package.namelist()) != expected_files:
+                  raise SystemExit("Unexpected DeckUtil.zip contents.")
+              corrupt_file = package.testzip()
+              if corrupt_file:
+                  raise SystemExit(f"Corrupt ZIP entry: {corrupt_file}")
+              if package.getinfo("DeckUtil.dll").file_size == 0:
+                  raise SystemExit("DeckUtil.dll is empty.")
+
+              manifest = json.loads(package.read("DeckUtil.json"))
+              tagged_manifest = json.loads(Path("DeckUtil.json").read_bytes())
+              if manifest != tagged_manifest or manifest.get("version") != version:
+                  raise SystemExit("Package manifest does not match the tagged manifest and version.")
+              if package.read("LICENSE").splitlines() != Path("LICENSE").read_bytes().splitlines():
+                  raise SystemExit("Package license does not match the tagged license.")
+
+          print(f"Validated DeckUtil.zip for v{version}.")
+          PY
+
+      - name: Publish the validated draft
+        if: inputs.publish
+        run: gh release edit "$RELEASE_TAG" --verify-tag --draft=false
